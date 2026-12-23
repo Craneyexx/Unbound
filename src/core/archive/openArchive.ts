@@ -9,11 +9,13 @@
  */
 
 import type { TavernCharacterCard } from '@core/tavern/characterCard.js';
-import type { TavernPreset } from '@core/tavern/preset.js';
-import type { QuickReplySet } from '@core/tavern/quickReply.js';
-import type { TavernRegexScript } from '@core/tavern/regexPipeline.js';
+import { localPicture } from '@core/tavern/cardImage.js';
+import { currentPresetFields, type TavernPreset } from '@core/tavern/preset.js';
+import { currentQuickReplySet, type QuickReplySet } from '@core/tavern/quickReply.js';
+import { currentRegexScript, type TavernRegexScript } from '@core/tavern/regexPipeline.js';
 import { stripConnectionCredentials } from '@core/tavern/sanitize.js';
-import type { TavernWorldBook } from '@core/tavern/worldBook.js';
+import { currentWorldBook, type TavernWorldBook } from '@core/tavern/worldBook.js';
+import type { DataBankDocument } from '@core/theater/dataBankAndRecap.js';
 import type { CinemaShotRecord } from '@core/theater/cinemaDirector.js';
 import type { TheaterSession } from '@core/theater/sessionStore.js';
 import {
@@ -34,6 +36,7 @@ export interface UnboundArchiveV1 {
   worldBooks: TavernWorldBook[];
   regexScripts: TavernRegexScript[];
   quickReplySets: QuickReplySet[];
+  dataBankDocuments?: DataBankDocument[];
   globalVars: Record<string, string>;
   cinemaShots?: CinemaShotRecord[];
   theme?: {
@@ -82,6 +85,7 @@ export function buildUnboundArchivePayload(input: {
   worldBooks: TavernWorldBook[];
   regexScripts: TavernRegexScript[];
   quickReplySets: QuickReplySet[];
+  dataBankDocuments?: DataBankDocument[];
   globalVars: Record<string, string>;
   cinemaShots?: CinemaShotRecord[];
   theme?: { presetId?: string; overrides?: Record<string, unknown> };
@@ -90,14 +94,15 @@ export function buildUnboundArchivePayload(input: {
   const rawPayload: UnboundArchiveV1 = {
     format: 'unbound.archive.v1',
     exportedAt: new Date().toISOString(),
-    appVersion: input.appVersion ?? '0.2.0',
+    appVersion: input.appVersion ?? '0.4.0',
     includesSecrets: false,
     sessions: input.sessions,
-    presets: input.presets,
-    characterCards: input.characterCards,
-    worldBooks: input.worldBooks,
-    regexScripts: input.regexScripts,
-    quickReplySets: input.quickReplySets,
+    presets: input.presets.map(preset=>({...preset,raw:currentPresetFields(preset)})),
+    characterCards: input.characterCards.map(cleanAvatar),
+    worldBooks: input.worldBooks.map(currentWorldBook),
+    regexScripts: input.regexScripts.map((rule,workshopOrder)=>({...currentRegexScript(rule),workshopOrder})),
+    quickReplySets: input.quickReplySets.map(currentQuickReplySet),
+    dataBankDocuments: input.dataBankDocuments ?? [],
     globalVars: input.globalVars,
     cinemaShots: input.cinemaShots ?? [],
     theme: input.theme,
@@ -265,18 +270,19 @@ export function parseOpenArchiveBytes(bytes: Uint8Array): ParsedOpenImport {
     const archive: UnboundArchiveV1 = {
       format: 'unbound.archive.v1',
       exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
-      appVersion: typeof obj.appVersion === 'string' ? obj.appVersion : '0.2.0',
+      appVersion: typeof obj.appVersion === 'string' ? obj.appVersion : '0.4.0',
       includesSecrets: false,
       sessions: Array.isArray(obj.sessions) ? (obj.sessions as TheaterSession[]) : [],
       presets: Array.isArray(obj.presets) ? (obj.presets as TavernPreset[]) : [],
       characterCards: Array.isArray(obj.characterCards)
-        ? (obj.characterCards as TavernCharacterCard[])
+        ? (obj.characterCards as TavernCharacterCard[]).map(cleanAvatar)
         : [],
       worldBooks: Array.isArray(obj.worldBooks) ? (obj.worldBooks as TavernWorldBook[]) : [],
       regexScripts: Array.isArray(obj.regexScripts) ? (obj.regexScripts as TavernRegexScript[]) : [],
       quickReplySets: Array.isArray(obj.quickReplySets)
         ? (obj.quickReplySets as QuickReplySet[])
         : [],
+      dataBankDocuments: Array.isArray(obj.dataBankDocuments) ? obj.dataBankDocuments as DataBankDocument[] : [],
       globalVars:
         obj.globalVars && typeof obj.globalVars === 'object'
           ? (obj.globalVars as Record<string, string>)
@@ -305,4 +311,9 @@ export function parseOpenArchiveBytes(bytes: Uint8Array): ParsedOpenImport {
   throw new Error(
     `暂不支持的开放归档格式「${fmt || '未知'}」。支持 unbound.archive.v1（JSON/ZIP）与阅境 yuejing.production.v1 / yuejing.world.v1。`,
   );
+}
+
+// Older archives may carry an avatar that still embeds the original PNG card.
+function cleanAvatar(card: TavernCharacterCard): TavernCharacterCard {
+  return card.avatarDataUrl ? { ...card, avatarDataUrl: localPicture(card.avatarDataUrl) } : card;
 }

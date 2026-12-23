@@ -62,6 +62,7 @@ test.describe('Unbound M3: Reader In-Book Search, Deduplicated Bookmarks & Silly
     await page.getByTestId('btn-toggle-reader-hud').click();
     await page.getByRole('button', { name: '← 书架' }).click();
     await page.getByTestId('tab-settings').click();
+    await page.getByTestId('settings-appearance').click();
 
     const stThemeJson = JSON.stringify({
       name: '松墨酒馆夜色',

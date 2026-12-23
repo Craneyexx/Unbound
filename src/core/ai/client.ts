@@ -2,8 +2,10 @@ import {
   createSseParser,
   extractGeminiSseDelta,
   extractOpenAISseDelta,
+  type SseEvent,
 } from '@core/ai/sseParser.js';
 import type { ModelProfile } from '@core/ai/modelProfiles.js';
+import { stripConnectionCredentials } from '@core/tavern/sanitize.js';
 import {
   deriveOpenAIChatUrl,
   deriveOpenAIModelsUrl,
@@ -24,6 +26,7 @@ export interface RouteAttemptEntry {
 }
 
 export interface StreamCompletionCallbacks {
+  fallbackOnHttpRejectionOnly?: boolean;
   onRouteStart?: (profile: ModelProfile) => void;
   onRouteFallback?: (from: ModelProfile, to: ModelProfile, reason: string) => void;
   onDelta: (delta: { content: string; reasoning: string }) => void;
@@ -64,14 +67,16 @@ export function buildOpenAIRequestBody(
   customIncludeBody?: Record<string, unknown>,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
-    ...(customIncludeBody ?? {}),
+    ...(customIncludeBody ? stripConnectionCredentials(customIncludeBody).value : {}),
     model,
     messages,
     stream: true,
   };
   if (sampling?.temperature !== undefined) body.temperature = sampling.temperature;
   if (sampling?.top_p !== undefined) body.top_p = sampling.top_p;
-  if (sampling?.frequency_penalty !== undefined) body.frequency_penalty = sampling.frequency_penalty;
+  if (sampling?.top_k !== undefined) body.top_k = sampling.top_k;
+  if (sampling?.frequency_penalty !== undefined)
+    body.frequency_penalty = sampling.frequency_penalty;
   if (sampling?.presence_penalty !== undefined) body.presence_penalty = sampling.presence_penalty;
   if (sampling?.max_tokens !== undefined) body.max_tokens = sampling.max_tokens;
   if (sampling?.seed !== undefined) body.seed = sampling.seed;
@@ -108,6 +113,10 @@ export function buildGeminiRequestBody(
   if (sampling?.temperature !== undefined) generationConfig.temperature = sampling.temperature;
   if (sampling?.top_p !== undefined) generationConfig.topP = sampling.top_p;
   if (sampling?.top_k !== undefined) generationConfig.topK = sampling.top_k;
+  if (sampling?.presence_penalty !== undefined)
+    generationConfig.presencePenalty = sampling.presence_penalty;
+  if (sampling?.frequency_penalty !== undefined)
+    generationConfig.frequencyPenalty = sampling.frequency_penalty;
   if (sampling?.max_tokens !== undefined) generationConfig.maxOutputTokens = sampling.max_tokens;
   if (sampling?.stop && sampling.stop.length > 0) generationConfig.stopSequences = sampling.stop;
 
@@ -190,19 +199,44 @@ export async function fetchProviderModels(
   const ids: string[] = [];
   if (Array.isArray(parsed.data)) {
     for (const item of parsed.data) {
-      if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).id === 'string') {
+      if (
+        item &&
+        typeof item === 'object' &&
+        typeof (item as Record<string, unknown>).id === 'string'
+      ) {
         ids.push((item as Record<string, unknown>).id as string);
       }
     }
   } else if (Array.isArray(parsed.models)) {
     for (const item of parsed.models) {
-      if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).name === 'string') {
+      if (
+        item &&
+        typeof item === 'object' &&
+        typeof (item as Record<string, unknown>).name === 'string'
+      ) {
         ids.push(((item as Record<string, unknown>).name as string).replace(/^models\//, ''));
       }
     }
   }
 
   return Array.from(new Set(ids)).sort();
+}
+
+/** Only fixed diagnostics and the HTTP status are safe to surface in the request log. */
+export class ModelResponseError extends Error {
+  constructor(status: number, interrupted = false) {
+    const reason = interrupted ? '接收回复时中断' : '回复为空或格式无法识别';
+    super(
+      `请求已发出（HTTP ${status}），${reason}。服务可能计费，未自动重发。请核对模型路线与响应格式。`,
+    );
+    this.name = 'ModelResponseError';
+  }
+}
+
+class HttpRejection extends Error {
+  constructor(readonly status: number) {
+    super('HTTP ' + status + '，模型服务返回错误状态。');
+  }
 }
 
 function runSingleRouteStream(
@@ -213,7 +247,7 @@ function runSingleRouteStream(
   customIncludeBody: Record<string, unknown> | undefined,
   onDelta: (delta: { content: string; reasoning: string }) => void,
   setActiveHandle: (h: StreamHttpHandle | null) => void,
-): Promise<{ content: string; reasoning: string; chunkCount: number; aborted: boolean }> {
+): Promise<{ content: string; reasoning: string; chunkCount: number }> {
   return new Promise((resolve, reject) => {
     try {
       assertEndpointPermitted(route.profile);
@@ -250,11 +284,39 @@ function runSingleRouteStream(
       : buildOpenAIRequestBody(route.profile.model, messages, sampling, customIncludeBody);
 
     const parser = createSseParser();
+    const extract = isGemini ? extractGeminiSseDelta : extractOpenAISseDelta;
     let httpStatus = 200;
-    let rawErrorBody = '';
+    let format: 'json' | 'sse' | undefined;
+    let jsonBody = '';
+    let receivedData = false;
+    let settled = false;
     let accContent = '';
     let accReasoning = '';
     let chunkCount = 0;
+
+    function accept(events: SseEvent[]): void {
+      for (const ev of events) {
+        if (ev.data.trim()) receivedData = true;
+        const delta = extract(ev);
+        if (!delta || (!delta.content && !delta.reasoning)) continue;
+        accContent += delta.content;
+        accReasoning += delta.reasoning;
+        onDelta({ content: delta.content, reasoning: delta.reasoning });
+      }
+    }
+
+    function fail(error: unknown): void {
+      if (settled) return;
+      settled = true;
+      setActiveHandle(null);
+      // A lost connection after the first payload can still represent a paid turn.
+      // Ignore SSE heartbeats so a genuine pre-response timeout can use the backup.
+      if (receivedData || jsonBody || parser.flush().some((event) => event.data.trim())) {
+        reject(new ModelResponseError(httpStatus, true));
+      } else {
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    }
 
     void http
       .startStream(
@@ -270,60 +332,40 @@ function runSingleRouteStream(
             httpStatus = ev.status;
           },
           onChunk: (rawChunk) => {
+            if (settled || httpStatus < 200 || httpStatus >= 300) return;
             chunkCount += 1;
-            if (httpStatus < 200 || httpStatus >= 300) {
-              rawErrorBody += rawChunk;
-              return;
+            // Proxies can ignore stream:true or mislabel either format. Decide only
+            // once, after any leading BOM/whitespace, and never buffer a live SSE stream.
+            if (!format) {
+              rawChunk = rawChunk.trimStart();
+              if (!rawChunk) return;
+              format = rawChunk.startsWith('{') ? 'json' : 'sse';
             }
-            const events = parser.feed(rawChunk);
-            for (const ev of events) {
-              const delta = isGemini ? extractGeminiSseDelta(ev) : extractOpenAISseDelta(ev);
-              if (delta && (delta.content || delta.reasoning)) {
-                accContent += delta.content;
-                accReasoning += delta.reasoning;
-                onDelta({ content: delta.content, reasoning: delta.reasoning });
-              }
-            }
+            if (format === 'json') jsonBody += rawChunk;
+            else accept(parser.feed(rawChunk));
           },
           onDone: () => {
+            if (settled) return;
+            settled = true;
             setActiveHandle(null);
             if (httpStatus < 200 || httpStatus >= 300) {
-              reject(
-                new Error(
-                  `HTTP ${httpStatus}: ${rawErrorBody.trim().slice(0, 320) || '模型服务返回错误状态'}`,
-                ),
-              );
+              reject(new HttpRejection(httpStatus));
               return;
             }
-            const tailEvents = parser.flush();
-            for (const ev of tailEvents) {
-              const delta = isGemini ? extractGeminiSseDelta(ev) : extractOpenAISseDelta(ev);
-              if (delta && (delta.content || delta.reasoning)) {
-                accContent += delta.content;
-                accReasoning += delta.reasoning;
-                onDelta({ content: delta.content, reasoning: delta.reasoning });
-              }
+            accept(format === 'json' ? [{ event: 'message', data: jsonBody }] : parser.flush());
+            if (!accContent.trim()) {
+              reject(new ModelResponseError(httpStatus));
+              return;
             }
-            resolve({
-              content: accContent,
-              reasoning: accReasoning,
-              chunkCount,
-              aborted: false,
-            });
+            resolve({ content: accContent, reasoning: accReasoning, chunkCount });
           },
-          onError: (err) => {
-            setActiveHandle(null);
-            reject(err);
-          },
+          onError: fail,
         },
       )
       .then((handle) => {
-        setActiveHandle(handle);
+        if (!settled) setActiveHandle(handle);
       })
-      .catch((err) => {
-        setActiveHandle(null);
-        reject(err instanceof Error ? err : new Error(String(err)));
-      });
+      .catch(fail);
   });
 }
 
@@ -335,7 +377,7 @@ export function streamWithFallbackRouting(
   customIncludeBody: Record<string, unknown> | undefined,
   callbacks: StreamCompletionCallbacks,
 ): ActiveGenerationHandle {
-  const activeRoutes = routes.filter((r) => r.profile.enabled);
+  const activeRoutes = routes.filter((r) => r.profile.enabled && (r.profile.purpose ?? 'chat') === 'chat');
   let userAborted = false;
   let currentHandle: StreamHttpHandle | null = null;
 
@@ -344,8 +386,6 @@ export function streamWithFallbackRouting(
       callbacks.onError(new Error('尚未启用任何模型路线，请先在设置中配置模型端点。'));
       return;
     }
-
-    let lastError: Error = new Error('所有模型路线均请求失败。');
 
     for (let i = 0; i < activeRoutes.length; i += 1) {
       if (userAborted) return;
@@ -361,30 +401,17 @@ export function streamWithFallbackRouting(
           sampling,
           customIncludeBody,
           (delta) => {
+            if (userAborted) return;
             if (delta.content || delta.reasoning) emittedAnyOutput = true;
             callbacks.onDelta(delta);
           },
           (h) => {
             currentHandle = h;
+            if (userAborted && h) void h.abort().catch(() => {});
           },
         );
 
-        if (userAborted) {
-          callbacks.onComplete({
-            profile: route.profile,
-            content: result.content,
-            reasoning: result.reasoning,
-            chunkCount: result.chunkCount,
-          });
-          return;
-        }
-
-        if (!result.content && !result.reasoning && i + 1 < activeRoutes.length) {
-          const emptyErr = new Error(`路线「${route.profile.label}」返回空内容`);
-          callbacks.onRouteFallback?.(route.profile, activeRoutes[i + 1].profile, emptyErr.message);
-          lastError = emptyErr;
-          continue;
-        }
+        if (userAborted) return;
 
         callbacks.onComplete({
           profile: route.profile,
@@ -395,22 +422,19 @@ export function streamWithFallbackRouting(
         return;
       } catch (err) {
         if (userAborted) return;
-        lastError = err instanceof Error ? err : new Error(String(err));
-        // If partial output already streamed to user, do not silently concatenate a second model's reply
-        if (!emittedAnyOutput && i + 1 < activeRoutes.length) {
-          callbacks.onRouteFallback?.(
-            route.profile,
-            activeRoutes[i + 1].profile,
-            lastError.message,
-          );
+        const error = err instanceof Error ? err : new Error(String(err));
+        // Only pre-response failures may advance to an explicitly enabled backup.
+        const backup = activeRoutes[i + 1];
+        const eligible = !callbacks.fallbackOnHttpRejectionOnly ||
+          (error instanceof HttpRejection && (error.status === 429 || (error.status >= 500 && error.status < 600)));
+        if (backup && eligible && !emittedAnyOutput && !(error instanceof ModelResponseError)) {
+          callbacks.onRouteFallback?.(route.profile, backup.profile, error.message);
           continue;
         }
-        callbacks.onError(lastError);
+        callbacks.onError(error);
         return;
       }
     }
-
-    callbacks.onError(lastError);
   })();
 
   return {

@@ -15,6 +15,8 @@
  */
 
 import type { ParsedTxtBook } from '@core/books/txtParser.js';
+import type { CanonHandoff } from '@core/books/bookStore.js';
+import { readTxtChapterPrefix } from './canonDistiller.js';
 import type { BranchRecallClip } from './memoryLedger.js';
 
 export interface CanonPassageChunk {
@@ -95,11 +97,13 @@ export function computeLocalTextVector(text: string): Float64Array {
   return bins;
 }
 
-export function cosineSimilarity(a: Float64Array, b: Float64Array): number {
+export function cosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  const len = Math.min(a.length, b.length);
+  if (len === 0) return 0;
   let dot = 0;
   let normA = 0;
   let normB = 0;
-  for (let i = 0; i < a.length; i += 1) {
+  for (let i = 0; i < len; i += 1) {
     const av = a[i];
     const bv = b[i];
     dot += av * bv;
@@ -158,20 +162,24 @@ export function chunkCanonText(
 }
 
 /**
- * Builds spoiler-safe chunks from a parsed TXT book strictly up to `maxChapterIndex` (inclusive).
- * Chapters strictly beyond `maxChapterIndex` are NEVER included.
+ * A number denotes the last completed chapter. A live theater supplies its fixed
+ * handoff instead, so the final chapter is always cut before chunking or ranking.
  */
 export function buildSpoilerSafeTxtChunks(
   parsed: ParsedTxtBook,
-  maxChapterIndex: number,
+  limit: number | Pick<CanonHandoff, 'chapterIndex' | 'readAnchor' | 'openingAnchor'>,
   targetChunkChars = 320,
 ): CanonPassageChunk[] {
-  if (parsed.chapters.length === 0) return [];
-  const safeMax = Math.max(0, Math.min(maxChapterIndex, parsed.chapters.length - 1));
+  const maxChapterIndex = typeof limit === 'number' ? limit : limit.chapterIndex;
+  if (!Number.isInteger(maxChapterIndex) || maxChapterIndex < 0) return [];
+  if (typeof limit !== 'number' && !parsed.chapters[maxChapterIndex]) return [];
+  const safeMax = Math.min(maxChapterIndex, parsed.chapters.length - 1);
   const out: CanonPassageChunk[] = [];
   for (let i = 0; i <= safeMax; i += 1) {
     const ch = parsed.chapters[i];
-    const body = parsed.text.slice(ch.startOffset, ch.endOffset).trim();
+    const body = typeof limit !== 'number' && i === maxChapterIndex
+      ? readTxtChapterPrefix(parsed, i, limit.readAnchor ?? limit.openingAnchor)
+      : parsed.text.slice(ch.startOffset, ch.endOffset).trim();
     if (!body) continue;
     out.push(...chunkCanonText(body, ch.index, ch.title, targetChunkChars));
   }
@@ -243,6 +251,8 @@ export function runDualHopCanonRecall(options: {
   chunks: CanonPassageChunk[];
   maxChapterIndex: number;
   queryText: string;
+  /** Cosines for the current action only. Hop 2 still expands local bridge terms. */
+  semanticScores?: ReadonlyMap<string, number>;
   hop1TopK?: number;
   hop2TopK?: number;
   minScore?: number;
@@ -269,18 +279,17 @@ export function runDualHopCanonRecall(options: {
 
   const queryVec = computeLocalTextVector(trimmedQuery);
   const queryTerms = extractSalientTerms(trimmedQuery, 16);
-  const chunkVecs = safeChunks.map((c) => computeLocalTextVector(c.text));
 
-  // Hop 1: Direct semantic + lexical recall
+  // Rank by actual model cosine when available. Never combine cosine scales
+  // from two models, or let a local keyword bonus outrank a semantic match.
   const hop1Scored = safeChunks
-    .map((chunk, idx) => {
-      const cos = cosineSimilarity(queryVec, chunkVecs[idx]);
+    .map((chunk) => {
       const matched = findMatchedTerms(queryTerms, chunk.text);
       const lexicalBonus = Math.min(0.35, matched.length * 0.07);
       return {
         chunk,
-        idx,
-        score: cos + lexicalBonus,
+        score: options.semanticScores?.get(chunk.text) ??
+          (cosineSimilarity(queryVec, computeLocalTextVector(chunk.text)) + lexicalBonus),
         matchedTerms: matched,
       };
     })
@@ -315,11 +324,11 @@ export function runDualHopCanonRecall(options: {
 
   const bridgeVec = computeLocalTextVector(bridgeTerms.join(' '));
   const hop2Scored = safeChunks
-    .map((chunk, idx) => {
+    .map((chunk) => {
       if (pickedIds.has(chunk.id)) return null;
       const matched = findMatchedTerms(bridgeTerms, chunk.text);
       if (matched.length === 0) return null;
-      const cos = cosineSimilarity(bridgeVec, chunkVecs[idx]);
+      const cos = cosineSimilarity(bridgeVec, computeLocalTextVector(chunk.text));
       const score = cos + Math.min(0.4, matched.length * 0.1);
       return {
         chunk,

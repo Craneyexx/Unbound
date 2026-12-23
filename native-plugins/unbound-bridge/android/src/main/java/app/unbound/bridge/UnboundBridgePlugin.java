@@ -1,16 +1,23 @@
 package app.unbound.bridge;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyInfo;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -34,6 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
+import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
 
 @CapacitorPlugin(name = "UnboundBridge")
@@ -50,8 +58,113 @@ public class UnboundBridgePlugin extends Plugin {
 
     private static final class ActiveStream {
         final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final AtomicBoolean finished = new AtomicBoolean(false);
         volatile HttpURLConnection connection;
         volatile Future<?> future;
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        for (Map.Entry<String, ActiveStream> entry : activeStreams.entrySet()) {
+            ActiveStream stream = activeStreams.remove(entry.getKey());
+            if (stream != null) {
+                stream.finished.set(true);
+                cancelStream(stream);
+            }
+        }
+        executor.shutdownNow();
+        super.handleOnDestroy();
+    }
+
+    private void emitDoneOnce(String streamId, ActiveStream stream) {
+        if (stream.finished.compareAndSet(false, true)) {
+            JSObject doneEvent = new JSObject();
+            doneEvent.put("streamId", streamId);
+            notifyListeners("streamDone", doneEvent);
+        }
+    }
+
+    private void emitErrorOnce(String streamId, ActiveStream stream, String message) {
+        if (stream.finished.compareAndSet(false, true)) {
+            JSObject errorEvent = new JSObject();
+            errorEvent.put("streamId", streamId);
+            errorEvent.put("message", message);
+            notifyListeners("streamError", errorEvent);
+        }
+    }
+
+    private static boolean isValidExportName(String name) {
+        if (name == null || name.isEmpty() || ".".equals(name) || "..".equals(name)) {
+            return false;
+        }
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c == '/' || c == '\\' || c == ':' || c == '\0' || c < 0x20) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @PluginMethod
+    public void exportCopy(PluginCall call) {
+        String token = call.getString("token", "");
+        String name = call.getString("name", "");
+        if (!token.matches("[0-9a-f]{32}") || !isValidExportName(name)) {
+            call.reject("Invalid export");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(call.getString("mime", "application/octet-stream"));
+        intent.putExtra(Intent.EXTRA_TITLE, name);
+        try {
+            startActivityForResult(call, intent, "saveDocument");
+        } catch (Exception ex) {
+            call.reject("Document picker unavailable");
+        }
+    }
+
+    private OutputStream openExportOutputStream(Uri uri) throws Exception {
+        try {
+            OutputStream out = getContext().getContentResolver().openOutputStream(uri, "wt");
+            if (out != null) return out;
+        } catch (Exception ignored) {
+            // Some OEM SAF providers reject "wt"; fall back to "w".
+        }
+        OutputStream fallback = getContext().getContentResolver().openOutputStream(uri, "w");
+        if (fallback == null) {
+            throw new java.io.IOException("Unable to open output stream");
+        }
+        return fallback;
+    }
+
+    @ActivityCallback
+    private void saveDocument(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        JSObject receipt = new JSObject();
+        if (result.getResultCode() != android.app.Activity.RESULT_OK || result.getData() == null
+                || result.getData().getData() == null) {
+            receipt.put("saved", false);
+            call.resolve(receipt);
+            return;
+        }
+        Uri targetUri = result.getData().getData();
+        File source = new File(getContext().getCacheDir(), "unbound-export-" + call.getString("token"));
+        executor.execute(() -> {
+            try (InputStream in = new FileInputStream(source);
+                 OutputStream out = openExportOutputStream(targetUri)) {
+                byte[] block = new byte[65536];
+                int n;
+                while ((n = in.read(block)) >= 0) out.write(block, 0, n);
+                out.flush();
+            } catch (Exception e) {
+                call.reject("Cannot write export");
+                return;
+            }
+            receipt.put("saved", true);
+            call.resolve(receipt);
+        });
     }
 
     @PluginMethod
@@ -66,6 +179,19 @@ public class UnboundBridgePlugin extends Plugin {
             call.reject("Missing url");
             return;
         }
+        try {
+            URL parsed = new URL(urlString);
+            String protocol = parsed.getProtocol() != null ? parsed.getProtocol().toLowerCase() : "";
+            if ((!"http".equals(protocol) && !"https".equals(protocol))
+                    || parsed.getHost() == null || parsed.getHost().isEmpty()
+                    || parsed.getUserInfo() != null) {
+                call.reject("Invalid url");
+                return;
+            }
+        } catch (Exception ex) {
+            call.reject("Invalid url");
+            return;
+        }
 
         String method = call.getString("method", "GET").toUpperCase();
         JSObject headers = call.getObject("headers", new JSObject());
@@ -74,9 +200,9 @@ public class UnboundBridgePlugin extends Plugin {
         int timeoutMs = Math.max(5000, timeoutMsObj != null ? timeoutMsObj : 300000);
 
         ActiveStream stream = new ActiveStream();
-        ActiveStream previous = activeStreams.put(streamId, stream);
-        if (previous != null) {
-            cancelStream(previous);
+        if (activeStreams.putIfAbsent(streamId, stream) != null) {
+            call.reject("Duplicate stream");
+            return;
         }
 
         stream.future = executor.submit(() -> runStream(streamId, urlString, method, headers, body, timeoutMs, stream));
@@ -93,6 +219,7 @@ public class UnboundBridgePlugin extends Plugin {
             ActiveStream stream = activeStreams.remove(streamId);
             if (stream != null) {
                 cancelStream(stream);
+                emitDoneOnce(streamId, stream);
             }
         }
         call.resolve();
@@ -122,6 +249,11 @@ public class UnboundBridgePlugin extends Plugin {
         int timeoutMs,
         ActiveStream stream
     ) {
+        if (stream.cancelled.get()) {
+            activeStreams.remove(streamId, stream);
+            emitDoneOnce(streamId, stream);
+            return;
+        }
         HttpURLConnection connection = null;
         try {
             URL url = new URL(urlString);
@@ -134,16 +266,23 @@ public class UnboundBridgePlugin extends Plugin {
             connection.setInstanceFollowRedirects(false);
             connection.setDoInput(true);
 
+            boolean hasAcceptEncoding = false;
             Iterator<String> headerKeys = headers.keys();
             while (headerKeys.hasNext()) {
                 String key = headerKeys.next();
                 String value = headers.getString(key);
                 if (value != null) {
+                    if ("accept-encoding".equalsIgnoreCase(key)) {
+                        hasAcceptEncoding = true;
+                    }
                     connection.setRequestProperty(key, value);
                 }
             }
+            if (!hasAcceptEncoding) {
+                connection.setRequestProperty("Accept-Encoding", "identity");
+            }
 
-            if (body != null) {
+            if (body != null && !"GET".equals(method) && !"HEAD".equals(method)) {
                 byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
                 connection.setDoOutput(true);
                 connection.setFixedLengthStreamingMode(bodyBytes.length);
@@ -164,11 +303,13 @@ public class UnboundBridgePlugin extends Plugin {
                 }
             }
 
-            JSObject openEvent = new JSObject();
-            openEvent.put("streamId", streamId);
-            openEvent.put("status", status);
-            openEvent.put("headers", respHeaders);
-            notifyListeners("streamOpen", openEvent);
+            if (!stream.cancelled.get() && !stream.finished.get()) {
+                JSObject openEvent = new JSObject();
+                openEvent.put("streamId", streamId);
+                openEvent.put("status", status);
+                openEvent.put("headers", respHeaders);
+                notifyListeners("streamOpen", openEvent);
+            }
 
             InputStream inputStream = (status >= 200 && status < 400)
                 ? connection.getInputStream()
@@ -205,7 +346,7 @@ public class UnboundBridgePlugin extends Plugin {
                         }
                         carry.compact();
 
-                        if (chunkText.length() > 0) {
+                        if (chunkText.length() > 0 && !stream.cancelled.get() && !stream.finished.get()) {
                             JSObject chunkEvent = new JSObject();
                             chunkEvent.put("streamId", streamId);
                             chunkEvent.put("chunk", chunkText.toString());
@@ -213,7 +354,7 @@ public class UnboundBridgePlugin extends Plugin {
                         }
                     }
 
-                    if (!stream.cancelled.get()) {
+                    if (!stream.cancelled.get() && !stream.finished.get()) {
                         carry.flip();
                         outChars.clear();
                         decoder.decode(carry, outChars, true);
@@ -229,19 +370,12 @@ public class UnboundBridgePlugin extends Plugin {
                 }
             }
 
-            JSObject doneEvent = new JSObject();
-            doneEvent.put("streamId", streamId);
-            notifyListeners("streamDone", doneEvent);
+            emitDoneOnce(streamId, stream);
         } catch (Exception ex) {
             if (stream.cancelled.get()) {
-                JSObject doneEvent = new JSObject();
-                doneEvent.put("streamId", streamId);
-                notifyListeners("streamDone", doneEvent);
+                emitDoneOnce(streamId, stream);
             } else {
-                JSObject errorEvent = new JSObject();
-                errorEvent.put("streamId", streamId);
-                errorEvent.put("message", ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName());
-                notifyListeners("streamError", errorEvent);
+                emitErrorOnce(streamId, stream, "Transport error: " + ex.getClass().getSimpleName());
             }
         } finally {
             activeStreams.remove(streamId, stream);
@@ -274,6 +408,18 @@ public class UnboundBridgePlugin extends Plugin {
         return generator.generateKey();
     }
 
+    @SuppressWarnings("deprecation")
+    private boolean isMasterKeyHardwareBacked() {
+        try {
+            SecretKey masterKey = getOrCreateMasterKey();
+            SecretKeyFactory factory = SecretKeyFactory.getInstance(masterKey.getAlgorithm(), KEYSTORE_PROVIDER);
+            KeyInfo keyInfo = (KeyInfo) factory.getKeySpec(masterKey, KeyInfo.class);
+            return keyInfo != null && keyInfo.isInsideSecureHardware();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private SharedPreferences getVaultPrefs() {
         return getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
@@ -282,7 +428,7 @@ public class UnboundBridgePlugin extends Plugin {
     public void vaultInfo(PluginCall call) {
         JSObject info = new JSObject();
         info.put("backend", "android-keystore");
-        info.put("hardwareBacked", true);
+        info.put("hardwareBacked", isMasterKeyHardwareBacked());
         call.resolve(info);
     }
 
@@ -304,7 +450,11 @@ public class UnboundBridgePlugin extends Plugin {
             System.arraycopy(iv, 0, combined, 0, iv.length);
             System.arraycopy(ciphertext, 0, combined, iv.length, ciphertext.length);
             String encoded = Base64.encodeToString(combined, Base64.NO_WRAP);
-            getVaultPrefs().edit().putString(key, encoded).apply();
+            boolean committed = getVaultPrefs().edit().putString(key, encoded).commit();
+            if (!committed) {
+                call.reject("AndroidKeyStore persist failed");
+                return;
+            }
             call.resolve();
         } catch (Exception ex) {
             call.reject("AndroidKeyStore encrypt failed: " + ex.getMessage());
@@ -354,7 +504,11 @@ public class UnboundBridgePlugin extends Plugin {
             call.reject("Missing key");
             return;
         }
-        getVaultPrefs().edit().remove(key).apply();
+        boolean committed = getVaultPrefs().edit().remove(key).commit();
+        if (!committed) {
+            call.reject("AndroidKeyStore delete failed");
+            return;
+        }
         call.resolve();
     }
 

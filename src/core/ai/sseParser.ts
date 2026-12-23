@@ -150,9 +150,10 @@ export function extractOpenAISseDelta(event: SseEvent): StreamTextDelta | null {
     return null;
   }
 
-  const choices = parsed.choices;
+  const choices = parsed?.choices;
   if (!Array.isArray(choices) || choices.length === 0) return null;
   const first = choices[0] as Record<string, unknown>;
+  if (!first || typeof first !== 'object') return null;
   const delta = (first.delta ?? first.message ?? {}) as Record<string, unknown>;
 
   let content = '';
@@ -162,7 +163,11 @@ export function extractOpenAISseDelta(event: SseEvent): StreamTextDelta | null {
     content = delta.content
       .map((part) => {
         if (typeof part === 'string') return part;
-        if (part && typeof part === 'object' && typeof (part as Record<string, unknown>).text === 'string') {
+        if (
+          part &&
+          typeof part === 'object' &&
+          typeof (part as Record<string, unknown>).text === 'string'
+        ) {
           return (part as Record<string, unknown>).text as string;
         }
         return '';
@@ -200,16 +205,19 @@ export function extractGeminiSseDelta(event: SseEvent): StreamTextDelta | null {
     return null;
   }
 
-  const candidates = parsed.candidates;
+  const candidates = parsed?.candidates;
   if (!Array.isArray(candidates) || candidates.length === 0) return null;
   const first = candidates[0] as Record<string, unknown>;
+  if (!first || typeof first !== 'object') return null;
   const contentObj = first.content as Record<string, unknown> | undefined;
-  const parts = Array.isArray(contentObj?.parts) ? (contentObj.parts as Record<string, unknown>[]) : [];
+  const parts = Array.isArray(contentObj?.parts)
+    ? (contentObj.parts as Record<string, unknown>[])
+    : [];
 
   let content = '';
   let reasoning = '';
   for (const part of parts) {
-    if (typeof part.text !== 'string') continue;
+    if (typeof part?.text !== 'string') continue;
     if (part.thought === true) {
       reasoning += part.text;
     } else {

@@ -17,7 +17,54 @@ export interface ParsedTxtBook {
   chapters: TxtChapter[];
 }
 
-export function decodeTxtBytes(bytes: Uint8Array): { encoding: string; text: string } {
+export const SUPPORTED_TXT_ENCODINGS = [
+  'auto',
+  'utf-8',
+  'gb18030',
+  'big5',
+  'utf-16le',
+  'utf-16be',
+  'shift-jis',
+] as const;
+
+export type TxtEncodingOption = (typeof SUPPORTED_TXT_ENCODINGS)[number];
+
+function stripBomForEncoding(bytes: Uint8Array, encoding: string): Uint8Array {
+  const lower = encoding.toLowerCase();
+  if (
+    (lower === 'utf-8' || lower === 'utf-8-bom') &&
+    bytes.length >= 3 &&
+    bytes[0] === 0xef &&
+    bytes[1] === 0xbb &&
+    bytes[2] === 0xbf
+  ) {
+    return bytes.subarray(3);
+  }
+  if (lower === 'utf-16le' && bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return bytes.subarray(2);
+  }
+  if (lower === 'utf-16be' && bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return bytes.subarray(2);
+  }
+  return bytes;
+}
+
+export function decodeTxtBytes(
+  bytes: Uint8Array,
+  forcedEncoding?: string,
+): { encoding: string; text: string } {
+  if (forcedEncoding && forcedEncoding !== 'auto') {
+    try {
+      const stripped = stripBomForEncoding(bytes, forcedEncoding);
+      const decoded = new TextDecoder(forcedEncoding).decode(stripped).replace(/^\uFEFF/, '');
+      return {
+        encoding: forcedEncoding,
+        text: decoded,
+      };
+    } catch {
+      // Fall back to auto detection if platform TextDecoder lacks that charset
+    }
+  }
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
     return {
       encoding: 'utf-8-bom',
@@ -151,8 +198,8 @@ export function splitTxtChapters(rawText: string): TxtChapter[] {
   return chapters;
 }
 
-export function parseTxtBook(bytes: Uint8Array): ParsedTxtBook {
-  const { encoding, text: decoded } = decodeTxtBytes(bytes);
+export function parseTxtBook(bytes: Uint8Array, forcedEncoding?: string): ParsedTxtBook {
+  const { encoding, text: decoded } = decodeTxtBytes(bytes, forcedEncoding);
   const text = decoded.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const chapters = splitTxtChapters(text);
   return { encoding, text, chapters };

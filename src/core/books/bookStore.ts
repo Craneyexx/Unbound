@@ -3,11 +3,22 @@ import { parseTxtBook } from './txtParser.js';
 
 export type BookFormat = 'txt' | 'epub';
 
+/** A position in the displayed chapter, independent of the scroll container's height. */
+export type BookReadAnchor = {
+  chapterIndex: number;
+  offset: number;
+  textLength: number;
+} & (
+  | { format: 'txt'; paragraphIndex: number }
+  | { format: 'epub'; path: number[] }
+);
+
 export interface BookReadingProgress {
   chapterIndex: number;
   chapterTitle: string;
   scrollRatio: number;
   cfi?: string;
+  readAnchor?: BookReadAnchor | null;
   fraction: number;
   updatedAt: number;
 }
@@ -22,6 +33,10 @@ export interface BookRecord {
   fileSize: number;
   encoding?: string;
   chapterCount: number;
+  coverPath?: string;
+  coverMimeType?: string;
+  coverSource?: 'epub' | 'custom';
+  coverBackfillAttempted?: boolean;
   progress: BookReadingProgress;
   createdAt: number;
 }
@@ -34,6 +49,11 @@ export interface CanonHandoff {
   chapterIndex: number;
   fraction: number;
   excerpt: string;
+  /** Fixed when entering the theater. Future reading must not move this session's limit. */
+  readAnchor?: BookReadAnchor | null;
+  /** A visible first screen can seed an opening, never a completed-reading marker. */
+  openingAnchor?: BookReadAnchor | null;
+  encoding?: string;
 }
 
 const COLLECTION = 'books';
@@ -43,6 +63,8 @@ function stripExt(fileName: string): string {
 }
 
 export class BookStore {
+  private writeQueue: Promise<unknown> = Promise.resolve();
+
   constructor(
     private readonly storage: StoragePort,
     private readonly files: FilePort,
@@ -114,39 +136,123 @@ export class BookStore {
   }
 
   async updateProgress(id: string, patch: Partial<BookReadingProgress>): Promise<BookRecord | null> {
-    const existing = await this.getBook(id);
-    if (!existing) return null;
-    const updated: BookRecord = {
-      ...existing,
-      progress: {
-        ...existing.progress,
-        ...patch,
-        updatedAt: Date.now(),
-      },
-    };
-    await this.storage.put(COLLECTION, id, updated as unknown as Record<string, unknown>);
-    return updated;
+    const task = this.writeQueue.then(async () => {
+      const existing = await this.getBook(id);
+      if (!existing) return null;
+      const updated: BookRecord = {
+        ...existing,
+        progress: {
+          ...existing.progress,
+          ...patch,
+          // Moving by TOC or page without a reliable text anchor invalidates the old one.
+          readAnchor: patch.readAnchor ?? null,
+          updatedAt: Date.now(),
+        },
+      };
+      await this.storage.put(COLLECTION, id, updated as unknown as Record<string, unknown>);
+      return updated;
+    });
+    this.writeQueue = task.catch(() => undefined);
+    return task;
   }
 
   async updateMetadata(
     id: string,
-    patch: Partial<Pick<BookRecord, 'title' | 'author' | 'chapterCount'>>,
+    patch: Partial<
+      Pick<
+        BookRecord,
+        | 'title'
+        | 'author'
+        | 'chapterCount'
+        | 'encoding'
+        | 'coverPath'
+        | 'coverMimeType'
+        | 'coverSource'
+        | 'coverBackfillAttempted'
+      >
+    >,
   ): Promise<BookRecord | null> {
-    const existing = await this.getBook(id);
+    const task = this.writeQueue.then(async () => {
+      const existing = await this.getBook(id);
+      if (!existing) return null;
+      const updated: BookRecord = {
+        ...existing,
+        ...patch,
+        ...(patch.encoding && patch.encoding !== existing.encoding
+          ? { progress: { ...existing.progress, readAnchor: null } }
+          : {}),
+      };
+      await this.storage.put(COLLECTION, id, updated as unknown as Record<string, unknown>);
+      return updated;
+    });
+    this.writeQueue = task.catch(() => undefined);
+    return task;
+  }
+
+  async saveBookCover(
+    bookId: string,
+    bytes: Uint8Array,
+    mimeType = 'image/jpeg',
+    source: 'epub' | 'custom' = 'epub',
+  ): Promise<BookRecord | null> {
+    const existing = await this.getBook(bookId);
     if (!existing) return null;
-    const updated: BookRecord = {
-      ...existing,
-      ...patch,
-    };
-    await this.storage.put(COLLECTION, id, updated as unknown as Record<string, unknown>);
+    const ext = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
+    const coverPath = `covers/${bookId}_${Date.now()}.${ext}`;
+    await this.files.writeBytes(coverPath, bytes, mimeType);
+    const updated = await this.updateMetadata(bookId, {
+      coverPath,
+      coverMimeType: mimeType,
+      coverSource: source,
+      coverBackfillAttempted: true,
+    });
+    if (existing.coverPath && existing.coverPath !== coverPath) {
+      await this.files.remove(existing.coverPath).catch(() => undefined);
+    }
     return updated;
+  }
+
+  async removeBookCover(bookId: string): Promise<BookRecord | null> {
+    const existing = await this.getBook(bookId);
+    if (!existing) return null;
+    const oldCoverPath = existing.coverPath;
+    const updated = await this.updateMetadata(bookId, {
+      coverPath: undefined,
+      coverMimeType: undefined,
+      coverSource: undefined,
+      coverBackfillAttempted: true,
+    });
+    if (oldCoverPath) {
+      await this.files.remove(oldCoverPath).catch(() => undefined);
+    }
+    return updated;
+  }
+
+  async readBookCoverBytes(book: Pick<BookRecord, 'coverPath'>): Promise<Uint8Array | null> {
+    if (!book.coverPath) return null;
+    return this.files.readBytes(book.coverPath);
   }
 
   async deleteBook(id: string): Promise<void> {
     const existing = await this.getBook(id);
     if (existing) {
       await this.files.remove(existing.filePath);
+      if (existing.coverPath) {
+        await this.files.remove(existing.coverPath);
+      }
     }
     await this.storage.remove(COLLECTION, id);
+    // Cascade cleanup of book-scoped bookmarks and per-book font preferences
+    try {
+      const bmRows = await this.storage.list('book_bookmarks');
+      for (const row of bmRows) {
+        if ((row.payload as { bookId?: string })?.bookId === id) {
+          await this.storage.remove('book_bookmarks', row.id);
+        }
+      }
+    } catch {
+      // Non-fatal cleanup
+    }
+    await this.storage.remove('book_font_prefs', id).catch(() => undefined);
   }
 }

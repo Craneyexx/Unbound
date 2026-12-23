@@ -1,0 +1,140 @@
+.wk-preset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 18px 20px;
+  align-items: center;
+}
+.wk-preset .wk-item-text {
+  gap: 6px;
+}
+.wk-preset-chips {
+  margin-top: 2px;
+}
+.wk-preset-chips span {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.wk .wk-lines {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--wk-dim);
+  font: 400 15px/1.7 var(--ub-font-reading);
+  white-space: pre-wrap;
+  max-width: 100%;
+}
+.wk .wk-preset-tools {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.wk-preset-tools .wk-segments {
+  flex: 1 1 230px;
+}
+.wk-preset-tools .ub-select {
+  flex: 1 1 180px;
+}
+.wk-param-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px 8px;
+  border-radius: var(--ub-radius-control);
+  background: var(--ub-bg-elevated);
+  border: var(--wk-line);
+}
+.wk-param-range {
+  height: 36px;
+  font-size: 16px;
+}
+.wk-sequence {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wk-prompt {
+  display: grid;
+  /* Keep both arrows in the same columns even on slots without edit and remove. */
+  grid-template-columns: 30px minmax(0, 1fr) 164px 44px;
+  gap: 12px;
+  padding: 14px;
+  align-items: center;
+  position: relative;
+  border-radius: var(--ub-radius-control);
+  background: var(--ub-bg-elevated);
+  border: var(--wk-line);
+}
+.wk-prompt.is-off {
+  opacity: 0.72;
+  background: var(--ub-bg-subtle);
+}
+.wk-prompt .wk-index {
+  align-self: start;
+  margin-top: 1px;
+}
+.wk-prompt-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.wk-prompt-text > .wk-note {
+  font: 12px/1.5 var(--ub-font-mono);
+}
+.wk-prompt-text p.wk-note {
+  font: 13px/1.6 var(--ub-font-ui);
+}
+.wk-prompt.is-off .wk-prompt-text {
+  color: var(--wk-dim);
+}
+.wk-prompt.is-off .wk-index {
+  color: var(--wk-dim);
+  background: var(--ub-bg-subtle);
+}
+.wk-prompt-actions {
+  justify-content: flex-start;
+}
+.wk-parameters {
+  padding: 12px 0;
+}
+@media (max-width: 680px) {
+  .wk-preset {
+    padding: 15px;
+    position: relative;
+    gap: 0;
+    display: block;
+  }
+  .wk-preset .wk-buttons {
+    position: absolute;
+    top: 8px;
+    right: 7px;
+  }
+  .wk-preset .wk-item-text > .wk-row {
+    padding-right: 76px;
+    gap: 5px;
+  }
+  .wk-prompt {
+    grid-template-columns: 26px minmax(0, 1fr) 44px;
+    gap: 6px 10px;
+    padding: 12px 12px 8px;
+  }
+  .wk-prompt .wk-switch {
+    grid-row: 1;
+    grid-column: 3;
+    align-self: start;
+  }
+  .wk-prompt-actions {
+    grid-column: 2/4;
+  }
+  .wk-prompt-text > .wk-row {
+    gap: 4px 8px;
+  }
+  .wk-prompt-text .wk-lines {
+    font-size: 14px;
+  }
+  .wk-prompt-actions .wk-icon {
+    width: 42px;
+  }
+}

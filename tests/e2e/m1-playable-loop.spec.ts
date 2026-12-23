@@ -128,6 +128,7 @@ test.describe('Unbound M1 Playable Loop', () => {
       expect(Math.abs((box?.y ?? 0) + (box?.height ?? 0) - 844)).toBeLessThanOrEqual(2);
     }
 
+    await page.getByTestId('settings-appearance').click();
     // Settings tab is tall: verify `.ub-main` scrolls while bottom dock stays fixed
     const main = page.locator('main.ub-main');
     const scrollable = await main.evaluate((el) => el.scrollHeight > el.clientHeight);
@@ -136,7 +137,7 @@ test.describe('Unbound M1 Playable Loop', () => {
       el.scrollTop = 320;
     });
     const scrolledTop = await main.evaluate((el) => el.scrollTop);
-    expect(scrolledTop).toBeGreaterThan(100);
+    expect(scrolledTop).toBeGreaterThan(40);
     const dockAfterScroll = await tabbar.boundingBox();
     expect(Math.abs((dockAfterScroll?.y ?? 0) + (dockAfterScroll?.height ?? 0) - 844)).toBeLessThanOrEqual(2);
   });

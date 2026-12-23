@@ -5,7 +5,7 @@ import type {
   UnboundBridgePlugin,
 } from './definitions.js';
 
-const DEV_VAULT_PREFIX = '__unbound_dev_vault__:';
+
 
 /**
  * Web fallback used in local browser development.
@@ -13,6 +13,7 @@ const DEV_VAULT_PREFIX = '__unbound_dev_vault__:';
  * so SSE streaming works identically without browser CORS blocks.
  */
 export class UnboundBridgeWeb extends WebPlugin implements UnboundBridgePlugin {
+  private readonly keys = new Map<string, string>();
   private readonly controllers = new Map<string, AbortController>();
 
   async startStream(options: NativeStreamRequest): Promise<{ streamId: string }> {
@@ -22,12 +23,17 @@ export class UnboundBridgeWeb extends WebPlugin implements UnboundBridgePlugin {
 
     const isSameOrigin =
       typeof window !== 'undefined' &&
-      (url.startsWith('/') || url.startsWith(window.location.origin));
+      new URL(url, window.location.href).origin === window.location.origin;
 
     const fetchUrl = isSameOrigin
       ? url
       : `/__dev_proxy?target=${encodeURIComponent(url)}`;
 
+    let timedOut = false;
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, options.timeoutMs ?? 300_000);
     void (async () => {
       try {
         const response = await fetch(fetchUrl, {
@@ -35,6 +41,8 @@ export class UnboundBridgeWeb extends WebPlugin implements UnboundBridgePlugin {
           headers,
           body,
           signal: controller.signal,
+          redirect: 'error',
+          credentials: 'omit',
         });
 
         const responseHeaders: Record<string, string> = {};
@@ -78,13 +86,16 @@ export class UnboundBridgeWeb extends WebPlugin implements UnboundBridgePlugin {
 
         this.notifyListeners('streamDone', { streamId });
       } catch (err) {
-        if (controller.signal.aborted) {
+        if (timedOut) {
+          this.notifyListeners('streamError', { streamId, message: '请求超时' });
+        } else if (controller.signal.aborted) {
           this.notifyListeners('streamDone', { streamId });
         } else {
           const message = err instanceof Error ? err.message : String(err);
           this.notifyListeners('streamError', { streamId, message });
         }
       } finally {
+        clearTimeout(timer);
         this.controllers.delete(streamId);
       }
     })();
@@ -108,31 +119,15 @@ export class UnboundBridgeWeb extends WebPlugin implements UnboundBridgePlugin {
   }
 
   async vaultSet(options: { key: string; value: string }): Promise<void> {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.setItem(`${DEV_VAULT_PREFIX}${options.key}`, options.value);
-    }
+    this.keys.set(options.key, options.value);
   }
-
-  async vaultGet(options: { key: string }): Promise<{ value: string | null }> {
-    if (typeof sessionStorage === 'undefined') return { value: null };
-    return { value: sessionStorage.getItem(`${DEV_VAULT_PREFIX}${options.key}`) };
+  async vaultGet(options: { key: string }) {
+    return { value: this.keys.get(options.key) ?? null };
   }
-
-  async vaultDelete(options: { key: string }): Promise<void> {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.removeItem(`${DEV_VAULT_PREFIX}${options.key}`);
-    }
+  async vaultDelete(options: { key: string }) {
+    this.keys.delete(options.key);
   }
-
-  async vaultListKeys(): Promise<{ keys: string[] }> {
-    if (typeof sessionStorage === 'undefined') return { keys: [] };
-    const keys: string[] = [];
-    for (let i = 0; i < sessionStorage.length; i += 1) {
-      const fullKey = sessionStorage.key(i);
-      if (fullKey && fullKey.startsWith(DEV_VAULT_PREFIX)) {
-        keys.push(fullKey.slice(DEV_VAULT_PREFIX.length));
-      }
-    }
-    return { keys: keys.sort() };
+  async vaultListKeys() {
+    return { keys: Array.from(this.keys.keys()).sort() };
   }
 }

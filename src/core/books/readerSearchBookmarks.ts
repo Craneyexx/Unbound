@@ -42,6 +42,7 @@ export interface BookBookmark {
   /** Short verbatim excerpt anchor from the visible text at this position. */
   quoteAnchor: string;
   scrollRatio: number;
+  cfi?: string;
   createdAt: number;
 }
 
@@ -144,6 +145,7 @@ export class BookBookmarkStore {
     chapterTitle: string;
     quoteAnchor: string;
     scrollRatio: number;
+    cfi?: string;
   }): Promise<{ added: boolean; bookmark: BookBookmark }> {
     const cleanAnchor = normalizeBookmarkAnchor(input.quoteAnchor) || input.chapterTitle;
     const existing = await this.listBookmarks(input.bookId);
@@ -162,6 +164,7 @@ export class BookBookmarkStore {
       chapterTitle: input.chapterTitle.trim() || `第 ${input.chapterIndex + 1} 章`,
       quoteAnchor: cleanAnchor,
       scrollRatio: Math.max(0, Math.min(1, input.scrollRatio)),
+      ...(input.cfi ? { cfi: input.cfi } : {}),
       createdAt: now,
     };
 

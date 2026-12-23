@@ -42,7 +42,10 @@ function cloneMessage(msg: ChatTurnMessage): ChatTurnMessage {
   return {
     ...msg,
     swipes: [...msg.swipes],
-    extra: msg.extra ? (JSON.parse(JSON.stringify(msg.extra)) as Record<string, unknown>) : undefined,
+    unknownFields: msg.unknownFields ? JSON.parse(JSON.stringify(msg.unknownFields)) : undefined,
+    extra: msg.extra
+      ? (JSON.parse(JSON.stringify(msg.extra)) as Record<string, unknown>)
+      : undefined,
   };
 }
 
@@ -65,8 +68,13 @@ export function forkSessionAtTurn(
   const forkSeq = safeIndex + 1;
   const label = customLabel?.trim() || `分支 · 第${forkSeq}幕`;
 
-  // Strip previous ` [分支...]` suffix to keep nested fork titles clean
-  const baseTitle = source.title.replace(/\s*\[分支[^\]]*\]$/, '').trim() || '未完剧场';
+  // A user title can itself contain brackets. Only replace our own fork suffix.
+  const previous = source.forkLabel ? ' [' + source.forkLabel + ']' : '';
+  const baseTitle =
+    (previous && source.title.endsWith(previous)
+      ? source.title.slice(0, -previous.length)
+      : source.title
+    ).trim() || '未完剧场';
 
   return {
     ...source,
@@ -78,13 +86,29 @@ export function forkSessionAtTurn(
     enabledWorldBookIds: [...source.enabledWorldBookIds],
     canon: source.canon ? { ...source.canon } : null,
     messages: keptMessages,
+    chatHeader: source.chatHeader ? JSON.parse(JSON.stringify(source.chatHeader)) : undefined,
+    polishedRecap: undefined,
+    candidateHistory: source.candidateHistory
+      ? JSON.parse(
+          JSON.stringify(
+            Object.fromEntries(
+              Object.entries(source.candidateHistory).filter(([id]) => keptIds.has(id)),
+            ),
+          ),
+        )
+      : undefined,
     localVars: { ...source.localVars },
     memoryLedger: sliceMemoryLedgerForFork(source.memoryLedger, keptIds),
     castDossiers: cloneCastListForFork(source.castDossiers),
     fateDiceConfig: source.fateDiceConfig ? { ...source.fateDiceConfig } : undefined,
     fateMomentum: source.fateMomentum ? { ...source.fateMomentum } : undefined,
     lastFateOutcome: null,
-    cinemaConfig: source.cinemaConfig ? { ...source.cinemaConfig } : undefined,
+    cinemaConfig: source.cinemaConfig
+      ? {
+          ...source.cinemaConfig,
+          locations: source.cinemaConfig.locations?.map((item) => ({ ...item })),
+        }
+      : undefined,
     createdAt: now,
     updatedAt: now,
   };
@@ -136,8 +160,12 @@ export function buildBranchFamilyTree(
   const result: BranchTreeNode[] = [];
   const visited = new Set<string>();
 
-  const dfs = (node: TheaterSession, depth: number) => {
-    if (visited.has(node.id)) return;
+  // Imported or long-running campaigns can exceed the call stack. Push siblings
+  // in reverse so the visible traversal order remains the same.
+  const pending = [{ node: root, depth: 0 }];
+  while (pending.length) {
+    const { node, depth } = pending.pop()!;
+    if (visited.has(node.id)) continue;
     visited.add(node.id);
     result.push({
       session: node,
@@ -147,12 +175,10 @@ export function buildBranchFamilyTree(
       isCurrent: node.id === currentSessionId,
     });
     const children = childrenMap.get(node.id) ?? [];
-    for (const child of children) {
-      dfs(child, depth + 1);
+    for (let i = children.length - 1; i >= 0; i--) {
+      pending.push({ node: children[i], depth: depth + 1 });
     }
-  };
-
-  dfs(root, 0);
+  }
   return result;
 }
 

@@ -1,3 +1,4 @@
+import { cardPicture, decodeCardBytes, isPngBytes, pngChunks } from './cardImage.js';
 import { normalizeRegexScript, type TavernRegexScript } from './regexPipeline.js';
 import { stripConnectionCredentials } from './sanitize.js';
 import { parseWorldBookObject, type TavernWorldBook } from './worldBook.js';
@@ -23,123 +24,47 @@ export interface TavernCharacterCard {
   updatedAt: number;
 }
 
-const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+export { isPngBytes } from './cardImage.js';
 
-export function isPngBytes(bytes: Uint8Array): boolean {
-  if (bytes.length < 8) return false;
-  for (let i = 0; i < 8; i += 1) {
-    if (bytes[i] !== PNG_SIG[i]) return false;
-  }
-  return true;
-}
-
-function readUint32BE(bytes: Uint8Array, offset: number): number {
-  return (
-    ((bytes[offset] << 24) >>> 0) +
-    (bytes[offset + 1] << 16) +
-    (bytes[offset + 2] << 8) +
-    bytes[offset + 3]
-  );
-}
-
-function decodeBase64Utf8(base64: string): string {
-  const clean = base64.replace(/\s+/g, '');
-  let binary: string;
-  if (typeof atob === 'function') {
-    binary = atob(clean);
-  } else {
-    binary = Buffer.from(clean, 'base64').toString('binary');
-  }
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new TextDecoder('utf-8').decode(bytes);
-}
-
-function bytesToDataUrl(bytes: Uint8Array, mime = 'image/png'): string {
-  const chunkSize = 0x8000;
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
-    binary += String.fromCharCode(...slice);
-  }
-  const b64 = typeof btoa === 'function' ? btoa(binary) : Buffer.from(bytes).toString('base64');
-  return `data:${mime};base64,${b64}`;
-}
-
-/**
- * Extracts SillyTavern `ccv3` or `chara` JSON payload from PNG tEXt / iTXt chunks.
- */
+/** Prefer a usable ccv3 payload, retaining a valid chara fallback on dual-format PNGs. */
 export function extractCardJsonFromPng(bytes: Uint8Array): string {
-  if (!isPngBytes(bytes)) {
-    throw new Error('不是有效的 PNG 文件。');
-  }
-
-  let offset = 8;
-  let charaPayload: string | null = null;
-  let ccv3Payload: string | null = null;
-
-  const ascii = new TextDecoder('latin1');
+  if (!isPngBytes(bytes)) throw new Error('不是有效的 PNG 文件。');
   const utf8 = new TextDecoder('utf-8');
-
-  while (offset + 12 <= bytes.length) {
-    const length = readUint32BE(bytes, offset);
-    const type = ascii.decode(bytes.subarray(offset + 4, offset + 8));
-    const dataStart = offset + 8;
-    const dataEnd = dataStart + length;
-    if (dataEnd > bytes.length) break;
-
-    if (type === 'tEXt') {
-      const chunk = bytes.subarray(dataStart, dataEnd);
-      const nul = chunk.indexOf(0);
-      if (nul > 0) {
-        const keyword = ascii.decode(chunk.subarray(0, nul)).toLowerCase();
-        const value = ascii.decode(chunk.subarray(nul + 1));
-        if (keyword === 'ccv3') ccv3Payload = value;
-        else if (keyword === 'chara') charaPayload = value;
-      }
-    } else if (type === 'iTXt') {
-      const chunk = bytes.subarray(dataStart, dataEnd);
-      const nul1 = chunk.indexOf(0);
-      if (nul1 > 0 && nul1 + 3 < chunk.length) {
-        const keyword = ascii.decode(chunk.subarray(0, nul1)).toLowerCase();
-        const compressionFlag = chunk[nul1 + 1];
-        if (compressionFlag === 0) {
-          // Skip compressionFlag(1), compressionMethod(1), languageTag\0, translatedKeyword\0
-          const nul2 = chunk.indexOf(0, nul1 + 3);
-          const nul3 = nul2 >= 0 ? chunk.indexOf(0, nul2 + 1) : -1;
-          if (nul3 >= 0) {
-            const value = utf8.decode(chunk.subarray(nul3 + 1));
-            if (keyword === 'ccv3') ccv3Payload = value;
-            else if (keyword === 'chara') charaPayload = value;
-          }
-        }
-      }
-    } else if (type === 'IEND') {
-      break;
+  let chara: string | undefined;
+  for (const { type, data } of pngChunks(bytes)) {
+    if (type !== 'tEXt' && type !== 'iTXt') continue;
+    const nul = data.indexOf(0);
+    if (nul < 1) continue;
+    const keyword = utf8.decode(data.subarray(0, nul)).toLowerCase();
+    if (keyword !== 'chara' && keyword !== 'ccv3') continue;
+    let start = nul + 1;
+    if (type === 'iTXt') {
+      if (data[start] !== 0) continue;
+      const langEnd = data.indexOf(0, start + 2);
+      const labelEnd = langEnd < 0 ? -1 : data.indexOf(0, langEnd + 1);
+      if (labelEnd < 0) continue;
+      start = labelEnd + 1;
     }
-
-    offset = dataEnd + 4; // skip 4-byte CRC
+    try {
+      const raw = utf8.decode(data.subarray(start)).trim();
+      const json = raw.startsWith('{') ? raw : utf8.decode(decodeCardBytes(raw));
+      const value = JSON.parse(json);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      if (keyword === 'ccv3') return json;
+      chara = json;
+    } catch {
+      // Some dual-format cards carry an empty or malformed first chunk.
+    }
   }
-
-  const chosen = ccv3Payload ?? charaPayload;
-  if (!chosen) {
-    throw new Error('该 PNG 图片中未找到酒馆角色卡数据（chara / ccv3）。');
-  }
-
-  const trimmed = chosen.trim();
-  if (trimmed.startsWith('{')) {
-    return trimmed;
-  }
-  return decodeBase64Utf8(trimmed);
+  if (!chara) throw new Error('PNG 中没有可读取的角色卡数据（chara / ccv3）。');
+  return chara;
 }
 
 export function parseCharacterCardJson(
   rawJson: string,
   options?: { avatarDataUrl?: string; fallbackName?: string },
 ): TavernCharacterCard {
-  const parsed = JSON.parse(rawJson) as unknown;
+  const parsed = JSON.parse(rawJson.replace(/^\uFEFF/, '')) as unknown;
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('角色卡 JSON 顶层必须是对象。');
   }
@@ -147,7 +72,9 @@ export function parseCharacterCardJson(
   const sanitizedRoot = stripConnectionCredentials(parsed as Record<string, unknown>).value;
   const spec = typeof sanitizedRoot.spec === 'string' ? sanitizedRoot.spec : '';
   const dataObj =
-    sanitizedRoot.data && typeof sanitizedRoot.data === 'object' && !Array.isArray(sanitizedRoot.data)
+    sanitizedRoot.data &&
+    typeof sanitizedRoot.data === 'object' &&
+    !Array.isArray(sanitizedRoot.data)
       ? (sanitizedRoot.data as Record<string, unknown>)
       : sanitizedRoot;
 
@@ -166,7 +93,7 @@ export function parseCharacterCardJson(
   const name = pickStr('name').trim() || options?.fallbackName?.trim() || '未命名角色';
   const altRaw = dataObj.alternate_greetings ?? sanitizedRoot.alternate_greetings;
   const alternateGreetings = Array.isArray(altRaw)
-    ? altRaw.map((g) => (typeof g === 'string' ? g : '')).filter(Boolean)
+    ? altRaw.filter((g): g is string => typeof g === 'string')
     : [];
 
   const tagsRaw = dataObj.tags ?? sanitizedRoot.tags;
@@ -188,7 +115,9 @@ export function parseCharacterCardJson(
     dataObj.extensions && typeof dataObj.extensions === 'object'
       ? (dataObj.extensions as Record<string, unknown>)
       : {};
-  const rawRegexList = Array.isArray(extensions.regex_scripts) ? extensions.regex_scripts : [];
+  const rootExt = sanitizedRoot.extensions as Record<string, unknown> | undefined;
+  const rules = extensions.regex_scripts ?? rootExt?.regex_scripts ?? dataObj.regex_scripts;
+  const rawRegexList = Array.isArray(rules) ? rules : [];
   const embeddedRegexScripts = rawRegexList
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
     .map((item, idx) => normalizeRegexScript(item, `card_rx_${idx}`))
@@ -216,18 +145,61 @@ export function parseCharacterCardJson(
   };
 }
 
-export function parseCharacterCardBytes(
-  fileName: string,
-  bytes: Uint8Array,
-): TavernCharacterCard {
+export function parseCharacterCardBytes(fileName: string, bytes: Uint8Array): TavernCharacterCard {
   const fallbackName = fileName.replace(/\.(png|json)$/i, '');
   if (isPngBytes(bytes)) {
     const jsonText = extractCardJsonFromPng(bytes);
     return parseCharacterCardJson(jsonText, {
-      avatarDataUrl: bytesToDataUrl(bytes, 'image/png'),
+      avatarDataUrl: cardPicture(bytes),
       fallbackName,
     });
   }
   const jsonText = new TextDecoder('utf-8').decode(bytes);
   return parseCharacterCardJson(jsonText, { fallbackName });
+}
+
+/** Keep the source spec and extension data in the library. Only the exported copy is V2. */
+function fields(card: TavernCharacterCard) {
+  return {
+    name: card.name,
+    description: card.description,
+    personality: card.personality,
+    scenario: card.scenario,
+    first_mes: card.firstMes,
+    mes_example: card.mesExample,
+    system_prompt: card.systemPrompt,
+    post_history_instructions: card.postHistoryInstructions,
+    alternate_greetings: card.alternateGreetings,
+    creator_notes: card.creatorNotes,
+    tags: card.tags,
+  };
+}
+
+export function updateCardSource(card: TavernCharacterCard): TavernCharacterCard {
+  const root = { ...card.raw };
+  const values = fields(card);
+  if (root.data && typeof root.data === 'object' && !Array.isArray(root.data)) {
+    root.data = { ...root.data, ...values };
+    for (const [name, value] of Object.entries(values)) {
+      if (Object.prototype.hasOwnProperty.call(root, name)) root[name] = value;
+    }
+  } else Object.assign(root, values);
+  return { ...card, raw: stripConnectionCredentials(root).value, updatedAt: Date.now() };
+}
+
+export function serializeCharacterCardV2(card: TavernCharacterCard): string {
+  const root = updateCardSource(card).raw;
+  const source =
+    root.data && typeof root.data === 'object' && !Array.isArray(root.data)
+      ? (root.data as Record<string, unknown>)
+      : root;
+  const data = {
+    creator: '',
+    character_version: '',
+    extensions: root.extensions ?? {},
+    ...(root.character_book ? { character_book: root.character_book } : {}),
+    ...source,
+    ...fields(card),
+  };
+  return JSON.stringify({ ...root, spec: 'chara_card_v2', spec_version: '2.0', data }, null, 2);
 }

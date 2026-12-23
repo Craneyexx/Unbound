@@ -36,7 +36,9 @@ export interface TavernPreset {
   name: string;
   source: 'builtin' | 'imported';
   prompts: TavernPresetPrompt[];
-  order: Array<{ identifier: string; enabled: boolean }>;
+  order: Array<{ identifier: string; enabled: boolean; [extra: string]: unknown }>;
+  /** Index in raw.prompt_order. Body edits are shared, order and switches are per group. */
+  selectedOrderIndex?: number;
   sampling: TavernSamplingParams;
   customIncludeBody?: Record<string, unknown>;
   /** Sanitized original JSON preserved verbatim for lossless round-trip & unknown field passthrough */
@@ -63,11 +65,46 @@ export const DEFAULT_UNBOUND_PRESET: TavernPreset = {
         '4. 留白与推进并重：用沉浸式文学质感描写当下，在自然转折处留出可继续介入的空间。',
       ].join('\n'),
     },
-    { identifier: 'worldInfoBefore', name: '世界书（角色前）', role: 'system', enabled: true, marker: true, content: '' },
-    { identifier: 'charDescription', name: '角色/原著设定', role: 'system', enabled: true, marker: true, content: '' },
-    { identifier: 'personaDescription', name: '玩家身份设定', role: 'system', enabled: true, marker: true, content: '' },
-    { identifier: 'worldInfoAfter', name: '世界书（角色后）', role: 'system', enabled: true, marker: true, content: '' },
-    { identifier: 'chatHistory', name: '对话历史', role: 'system', enabled: true, marker: true, content: '' },
+    {
+      identifier: 'worldInfoBefore',
+      name: '世界书（角色前）',
+      role: 'system',
+      enabled: true,
+      marker: true,
+      content: '',
+    },
+    {
+      identifier: 'charDescription',
+      name: '角色/原著设定',
+      role: 'system',
+      enabled: true,
+      marker: true,
+      content: '',
+    },
+    {
+      identifier: 'personaDescription',
+      name: '玩家身份设定',
+      role: 'system',
+      enabled: true,
+      marker: true,
+      content: '',
+    },
+    {
+      identifier: 'worldInfoAfter',
+      name: '世界书（角色后）',
+      role: 'system',
+      enabled: true,
+      marker: true,
+      content: '',
+    },
+    {
+      identifier: 'chatHistory',
+      name: '对话历史',
+      role: 'system',
+      enabled: true,
+      marker: true,
+      content: '',
+    },
     {
       identifier: 'jailbreak',
       name: '叙事收束提醒',
@@ -108,190 +145,415 @@ function asFiniteNumber(value: unknown): number | undefined {
   return undefined;
 }
 
-export function parseTavernPresetJson(rawInput: string, fallbackName = '导入的酒馆预设'): TavernPreset {
-  const parsed = JSON.parse(rawInput) as unknown;
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('预设 JSON 顶层必须是对象。');
+type Fields = Record<string, unknown>;
+type OrderGroup = { index: number; characterId: string; rows: unknown[] };
+
+const slotNames = new Map([
+  ['worldInfoBefore', '世界书（角色前）'],
+  ['charDescription', '角色描述'],
+  ['charPersonality', '角色性格'],
+  ['scenario', '场景设定'],
+  ['personaDescription', '玩家身份'],
+  ['worldInfoAfter', '世界书（角色后）'],
+  ['dialogueExamples', '对话示例'],
+  ['chatHistory', '对话历史'],
+]);
+
+function isObject(value: unknown): value is Fields {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function slot(identifier: string): TavernPresetPrompt {
+  return {
+    identifier,
+    name: slotNames.get(identifier) ?? identifier,
+    role: 'system',
+    content: '',
+    enabled: true,
+    marker: true,
+  };
+}
+
+function orderGroups(raw: Fields): OrderGroup[] {
+  if (!Array.isArray(raw.prompt_order)) return [];
+  const groups: OrderGroup[] = [];
+  raw.prompt_order.forEach((item, index) => {
+    if (isObject(item) && Array.isArray(item.order)) {
+      groups.push({ index, characterId: String(item.character_id ?? index), rows: item.order });
+    }
+  });
+  return groups;
+}
+
+function defaultGroup(groups: OrderGroup[]): OrderGroup | undefined {
+  return groups.find((g) => g.characterId === '100001') ?? groups[groups.length - 1];
+}
+
+function readSwitch(value: unknown, fallback: boolean): boolean {
+  if (value === false || value === 0 || value === '0' || value === 'false') return false;
+  if (value === true || value === 1 || value === '1' || value === 'true') return true;
+  return fallback;
+}
+
+function readOrder(rows: unknown[], definitions?: TavernPresetPrompt[]): TavernPreset['order'] {
+  const defaults = new Map(definitions?.map((p) => [p.identifier, p.enabled]));
+  return rows
+    .filter(isObject)
+    .filter((o) => o.identifier != null && String(o.identifier).trim())
+    .map((o) => {
+      const identifier = String(o.identifier);
+      return { ...o, identifier, enabled: readSwitch(o.enabled, defaults.get(identifier) ?? true) };
+    });
+}
+
+function groupWithEdits(preset: TavernPreset): unknown[] {
+  // Merge by identifier so previously saved versions (whose order omitted extra
+  // fields) also retain author metadata when switching groups or exporting.
+  const groups = orderGroups(preset.raw);
+  const selected =
+    groups.find((g) => g.index === preset.selectedOrderIndex) ?? defaultGroup(groups);
+  const original: unknown[] = Array.isArray(preset.raw.prompt_order) ? preset.raw.prompt_order : [];
+  const flat = !selected && Array.isArray(preset.raw.prompt_order);
+  const rows = selected?.rows ?? (flat ? original : []);
+  const previous = new Map(readOrder(rows).map((row) => [row.identifier, row]));
+  const order: unknown[] = preset.order.map((row) => ({ ...previous.get(row.identifier), ...row }));
+  // Non-prompt rows are opaque extension data, never executable prompts.
+  rows.forEach((row, i) => {
+    if (!isObject(row) || row.identifier == null || !String(row.identifier).trim())
+      order.splice(i, 0, row);
+  });
+  if (flat) return order;
+  const result = [...original];
+  if (selected) result[selected.index] = { ...(original[selected.index] as Fields), order };
+  else result.push({ character_id: 100001, order });
+  return result;
+}
+
+export function listPresetOrderGroups(preset: TavernPreset) {
+  const groups = orderGroups(preset.raw);
+  if (!groups.length) {
+    return [{ index: 0, characterId: '100001', selected: true, count: preset.order.length }];
   }
+  const active = groups.find((g) => g.index === preset.selectedOrderIndex) ?? defaultGroup(groups);
+  return groups.map((g) => ({
+    index: g.index,
+    characterId: g.characterId,
+    selected: g === active,
+    count: g === active ? preset.order.length : readOrder(g.rows).length,
+  }));
+}
 
-  const { value: sanitized, strippedKeys } = stripConnectionCredentials(
-    parsed as Record<string, unknown>,
-  );
+export function selectPresetOrderGroup(preset: TavernPreset, index: number): TavernPreset {
+  const groups = orderGroups(preset.raw);
+  const next = groups.find((g) => g.index === index);
+  const current = groups.find((g) => g.index === preset.selectedOrderIndex) ?? defaultGroup(groups);
+  if (!next || current === next) return preset;
+  return {
+    ...preset,
+    raw: { ...preset.raw, prompt_order: groupWithEdits(preset) },
+    selectedOrderIndex: index,
+    order: readOrder(next.rows, preset.prompts),
+    updatedAt: Date.now(),
+  };
+}
 
-  const name =
-    (typeof sanitized.name === 'string' && sanitized.name.trim()) ||
-    (typeof sanitized.preset_name === 'string' && sanitized.preset_name.trim()) ||
-    fallbackName;
+export function createTavernPreset(name: string): TavernPreset {
+  const prompts: TavernPresetPrompt[] = [
+    { identifier: 'main', name: '主系统提示', role: 'system', content: '', enabled: true },
+    slot('worldInfoBefore'),
+    slot('charDescription'),
+    slot('charPersonality'),
+    slot('scenario'),
+    slot('personaDescription'),
+    slot('worldInfoAfter'),
+    slot('dialogueExamples'),
+    { identifier: 'authorNote', name: '作者注', role: 'system', content: '', enabled: true },
+    slot('chatHistory'),
+    { identifier: 'jailbreak', name: '历史后指令', role: 'system', content: '', enabled: true },
+  ];
+  return {
+    id: `preset_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    name,
+    source: 'imported',
+    prompts,
+    raw: {},
+    sampling: {},
+    order: prompts.map(({ identifier, enabled }) => ({ identifier, enabled })),
+    strippedCredentialKeys: [],
+    updatedAt: Date.now(),
+  };
+}
 
-  // Parse prompts[] (SillyTavern OpenAI/Chat Completion preset format)
-  const rawPrompts = Array.isArray(sanitized.prompts) ? sanitized.prompts : [];
-  const prompts: TavernPresetPrompt[] = rawPrompts
-    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-    .map((item, idx) => ({
+export function addPresetPrompt(
+  preset: TavernPreset,
+  prompt: Pick<TavernPresetPrompt, 'name' | 'role' | 'content'>,
+): TavernPreset {
+  const taken = new Set([...preset.prompts, ...preset.order].map((item) => item.identifier));
+  let identifier = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  while (taken.has(identifier)) identifier += '_';
+  return {
+    ...preset,
+    prompts: [...preset.prompts, { ...prompt, identifier, enabled: true }],
+    order: [...preset.order, { identifier, enabled: true }],
+    updatedAt: Date.now(),
+  };
+}
+
+export function setPresetPromptAssigned(
+  preset: TavernPreset,
+  identifier: string,
+  assigned: boolean,
+): TavernPreset {
+  if (preset.order.some((row) => row.identifier === identifier) === assigned) return preset;
+  if (!preset.prompts.some((item) => item.identifier === identifier)) return preset;
+  return {
+    ...preset,
+    order: assigned
+      ? [...preset.order, { identifier, enabled: false }]
+      : preset.order.filter((row) => row.identifier !== identifier),
+    updatedAt: Date.now(),
+  };
+}
+
+export function deletePresetPrompt(preset: TavernPreset, identifier: string): TavernPreset {
+  if (!preset.prompts.some((item) => item.identifier === identifier)) return preset;
+  return {
+    ...preset,
+    prompts: preset.prompts.filter((item) => item.identifier !== identifier),
+    order: preset.order.filter((row) => row.identifier !== identifier),
+    updatedAt: Date.now(),
+  };
+}
+
+const samplingFields = {
+  temperature: ['temperature', 'temp'],
+  top_p: ['top_p', 'topP'],
+  top_k: ['top_k', 'topK'],
+  frequency_penalty: ['frequency_penalty', 'freq_pen', 'frequencyPenalty'],
+  presence_penalty: ['presence_penalty', 'pres_pen', 'presencePenalty'],
+  max_tokens: ['openai_max_tokens', 'max_tokens', 'max_response_tokens', 'maxOutputTokens'],
+} as const;
+
+function readSampling(source: Fields): TavernSamplingParams {
+  const sampling: TavernSamplingParams = {};
+  for (const [key, aliases] of Object.entries(samplingFields)) {
+    const value = aliases
+      .map((alias) => asFiniteNumber(source[alias]))
+      .find((n) => n !== undefined);
+    if (value === undefined) continue;
+    if (key === 'max_tokens') {
+      if (value >= 1) sampling.max_tokens = Math.floor(value);
+    } else sampling[key] = value;
+  }
+  const topA = asFiniteNumber(source.top_a);
+  const minP = asFiniteNumber(source.min_p);
+  const rep = asFiniteNumber(source.repetition_penalty ?? source.rep_pen);
+  const seed = asFiniteNumber(source.seed);
+  if (topA !== undefined) sampling.top_a = topA;
+  if (minP !== undefined) sampling.min_p = minP;
+  if (rep !== undefined) sampling.repetition_penalty = rep;
+  if (seed !== undefined && seed >= 0) sampling.seed = Math.floor(seed);
+  if (Array.isArray(source.stop))
+    sampling.stop = source.stop.filter((s): s is string => typeof s === 'string');
+  return sampling;
+}
+
+function readPrompts(source: Fields): TavernPresetPrompt[] {
+  const definitions = Array.isArray(source.prompts) ? source.prompts.filter(isObject) : [];
+  const prompts = definitions.map((item, idx): TavernPresetPrompt => {
+    const identifier =
+      (typeof item.identifier === 'string' && item.identifier.trim()) ||
+      typeof item.identifier === 'number'
+        ? String(item.identifier)
+        : `prompt_${idx}`;
+    const content = typeof item.content === 'string' ? item.content : '';
+    return {
       ...item,
-      identifier:
-        typeof item.identifier === 'string' && item.identifier.trim()
-          ? item.identifier
-          : `prompt_${idx}`,
+      identifier,
       name:
-        typeof item.name === 'string' && item.name.trim()
-          ? item.name
-          : typeof item.identifier === 'string'
-            ? item.identifier
-            : `提示词 #${idx + 1}`,
+        (typeof item.name === 'string' && item.name.trim()) ||
+        slotNames.get(identifier) ||
+        identifier,
       role: toRole(item.role),
-      content: typeof item.content === 'string' ? item.content : '',
-      enabled: item.enabled !== false,
-      marker: item.marker === true,
+      content,
+      enabled: readSwitch(item.enabled, true),
+      marker: readSwitch(item.marker, false) || (slotNames.has(identifier) && !content.trim()),
+      forbid_overrides: readSwitch(item.forbid_overrides, false),
       injection_position: asFiniteNumber(item.injection_position),
       injection_depth: asFiniteNumber(item.injection_depth),
       injection_order: asFiniteNumber(item.injection_order),
-    }));
-
-  // Support legacy flat system_prompt / main_prompt presets gracefully
-  if (prompts.length === 0) {
-    const legacyMain =
-      (typeof sanitized.main_prompt === 'string' && sanitized.main_prompt) ||
-      (typeof sanitized.system_prompt === 'string' && sanitized.system_prompt) ||
-      '';
-    if (legacyMain) {
+    };
+  });
+  if (!prompts.length) {
+    const main = [source.main_prompt, source.system_prompt].find(
+      (p): p is string => typeof p === 'string' && !!p,
+    );
+    if (main) {
       prompts.push({
         identifier: 'main',
-        name: 'Main Prompt',
+        name: '主系统提示',
         role: 'system',
-        content: legacyMain,
+        content: main,
         enabled: true,
       });
     }
     prompts.push(
-      { identifier: 'worldInfoBefore', name: 'World Info (before)', role: 'system', enabled: true, marker: true, content: '' },
-      { identifier: 'charDescription', name: 'Char Description', role: 'system', enabled: true, marker: true, content: '' },
-      { identifier: 'personaDescription', name: 'Persona', role: 'system', enabled: true, marker: true, content: '' },
-      { identifier: 'worldInfoAfter', name: 'World Info (after)', role: 'system', enabled: true, marker: true, content: '' },
-      { identifier: 'chatHistory', name: 'Chat History', role: 'system', enabled: true, marker: true, content: '' },
+      slot('worldInfoBefore'),
+      slot('charDescription'),
+      slot('personaDescription'),
+      slot('worldInfoAfter'),
+      slot('chatHistory'),
     );
   }
+  return prompts;
+}
 
-  // Parse prompt_order (prefer character_id === 100001 SillyTavern global order, else last group)
-  let order: Array<{ identifier: string; enabled: boolean }> = [];
-  if (Array.isArray(sanitized.prompt_order)) {
-    const groups = sanitized.prompt_order.filter(
-      (g): g is Record<string, unknown> => Boolean(g && typeof g === 'object' && Array.isArray((g as Record<string, unknown>).order)),
-    );
-    const chosen =
-      groups.find((g) => Number(g.character_id) === 100001) ?? groups[groups.length - 1];
-    if (chosen && Array.isArray(chosen.order)) {
-      order = chosen.order
-        .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
-        .map((o) => ({
-          identifier: String(o.identifier ?? ''),
-          enabled: o.enabled !== false,
-        }))
-        .filter((o) => o.identifier.length > 0);
+export function parseTavernPresetJson(
+  rawInput: string,
+  fallbackName = '导入的酒馆预设',
+): TavernPreset {
+  const parsed: unknown = JSON.parse(rawInput.replace(/^\uFEFF/, ''));
+  if (!isObject(parsed)) throw new Error('预设 JSON 顶层必须是对象。');
+  const { value: raw, strippedKeys } = stripConnectionCredentials(parsed);
+  const name =
+    (typeof raw.name === 'string' && raw.name.trim()) ||
+    (typeof raw.preset_name === 'string' && raw.preset_name.trim()) ||
+    fallbackName;
+  const prompts = readPrompts(raw);
+  const groups = orderGroups(raw);
+  const selected =
+    groups.find((g) => g.index === raw.unbound_selected_order) ?? defaultGroup(groups);
+  const rows = selected?.rows ?? (Array.isArray(raw.prompt_order) ? raw.prompt_order : undefined);
+  const order = rows
+    ? readOrder(rows, prompts)
+    : prompts.map(({ identifier, enabled }) => ({ identifier, enabled }));
+
+  // Some exports reference built-in slots exclusively in prompt_order.
+  const defined = new Set(prompts.map((p) => p.identifier));
+  const includeSlot = (id: string) => {
+    if (!defined.has(id) && slotNames.has(id)) {
+      prompts.push(slot(id));
+      defined.add(id);
     }
+  };
+  for (const row of order) includeSlot(row.identifier);
+  for (const group of groups) {
+    for (const row of readOrder(group.rows)) includeSlot(row.identifier);
+  }
+  // Keep the implicit history of old, flat presets editable. An explicit order
+  // with a disabled/removed history marker, even an empty order, is intentional.
+  if (!defined.has('chatHistory')) {
+    includeSlot('chatHistory');
+    if (!rows) order.push({ identifier: 'chatHistory', enabled: true });
   }
 
-  if (order.length === 0) {
-    order = prompts.map((p) => ({ identifier: p.identifier, enabled: p.enabled }));
-  }
-
-  const sampling: TavernSamplingParams = {};
-  const temp = asFiniteNumber(sanitized.temperature ?? sanitized.temp);
-  const topP = asFiniteNumber(sanitized.top_p);
-  const topK = asFiniteNumber(sanitized.top_k);
-  const topA = asFiniteNumber(sanitized.top_a);
-  const minP = asFiniteNumber(sanitized.min_p);
-  const freq = asFiniteNumber(sanitized.frequency_penalty ?? sanitized.freq_pen);
-  const pres = asFiniteNumber(sanitized.presence_penalty ?? sanitized.pres_pen);
-  const rep = asFiniteNumber(sanitized.repetition_penalty ?? sanitized.rep_pen);
-  const maxTokens = asFiniteNumber(
-    sanitized.openai_max_tokens ?? sanitized.max_tokens ?? sanitized.max_response_tokens,
-  );
-  const seed = asFiniteNumber(sanitized.seed);
-
-  if (temp !== undefined) sampling.temperature = temp;
-  if (topP !== undefined) sampling.top_p = topP;
-  if (topK !== undefined) sampling.top_k = topK;
-  if (topA !== undefined) sampling.top_a = topA;
-  if (minP !== undefined) sampling.min_p = minP;
-  if (freq !== undefined) sampling.frequency_penalty = freq;
-  if (pres !== undefined) sampling.presence_penalty = pres;
-  if (rep !== undefined) sampling.repetition_penalty = rep;
-  if (maxTokens !== undefined && maxTokens > 0) sampling.max_tokens = Math.floor(maxTokens);
-  if (seed !== undefined && seed >= 0) sampling.seed = Math.floor(seed);
-
-  let customIncludeBody: Record<string, unknown> | undefined;
-  if (typeof sanitized.custom_include_body === 'string' && sanitized.custom_include_body.trim()) {
+  let customIncludeBody: Fields | undefined;
+  if (typeof raw.custom_include_body === 'string' && raw.custom_include_body.trim()) {
     try {
-      const parsedBody = JSON.parse(sanitized.custom_include_body) as unknown;
-      if (parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody)) {
-        customIncludeBody = stripConnectionCredentials(parsedBody as Record<string, unknown>).value;
-      }
+      const parsedBody: unknown = JSON.parse(raw.custom_include_body);
+      if (isObject(parsedBody)) customIncludeBody = stripConnectionCredentials(parsedBody).value;
     } catch {
-      // Preserve raw string inside `raw`, do not fail preset import
+      // Unknown custom syntax remains author data. It is never evaluated as code.
     }
-  } else if (
-    sanitized.custom_include_body &&
-    typeof sanitized.custom_include_body === 'object' &&
-    !Array.isArray(sanitized.custom_include_body)
-  ) {
-    customIncludeBody = sanitized.custom_include_body as Record<string, unknown>;
-  }
-
+  } else if (isObject(raw.custom_include_body)) customIncludeBody = raw.custom_include_body;
   return {
     id: `preset_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     name,
     source: 'imported',
     prompts,
     order,
-    sampling,
+    selectedOrderIndex: selected?.index,
+    sampling: readSampling(raw),
     customIncludeBody,
-    raw: sanitized,
+    raw,
     strippedCredentialKeys: strippedKeys,
     updatedAt: Date.now(),
   };
 }
 
-/**
- * Toggles a prompt entry inside a preset's active order list without mutating the original.
- */
+function exportedDefinitions(preset: TavernPreset): unknown[] {
+  const source = preset.raw.prompts;
+  if (!Array.isArray(source)) return preset.prompts;
+  const originals = source.filter(isObject);
+  const baseline = readPrompts(preset.raw);
+  // Slot order is independent of definition order. When an author uses a
+  // new representation for a known field, keep it until that field is edited.
+  const definitions: unknown[] = preset.prompts.map((prompt, i) => {
+    if (!originals[i] || baseline[i]?.identifier !== prompt.identifier) return prompt;
+    const edits = Object.entries(prompt).filter(([key, value]) => value !== baseline[i][key]);
+    return { ...originals[i], identifier: prompt.identifier, ...Object.fromEntries(edits) };
+  });
+  source.forEach((raw, idx) => {
+    if (!isObject(raw)) definitions.splice(idx, 0, raw);
+  });
+  return definitions;
+}
+
+export function currentPresetFields(preset: TavernPreset): Fields {
+  const out: Fields = { ...preset.raw, name: preset.name, prompt_order: groupWithEdits(preset) };
+  if (typeof out.preset_name === 'string') out.preset_name = preset.name;
+  const main = preset.prompts.find((p) => p.identifier === 'main');
+  for (const key of ['main_prompt', 'system_prompt']) {
+    if (main && typeof out[key] === 'string' && !Array.isArray(preset.raw.prompts))
+      out[key] = main.content;
+  }
+  out.prompts = exportedDefinitions(preset);
+  const groups = orderGroups(preset.raw);
+  if (
+    preset.selectedOrderIndex !== undefined &&
+    (preset.selectedOrderIndex !== defaultGroup(groups)?.index || 'unbound_selected_order' in out)
+  ) {
+    out.unbound_selected_order = preset.selectedOrderIndex;
+  }
+  const initial = readSampling(preset.raw);
+  for (const [key, aliases] of Object.entries(samplingFields)) {
+    const value = preset.sampling[key];
+    if (value === undefined && initial[key] === undefined) continue;
+    for (const alias of aliases) {
+      if (value === undefined) delete out[alias];
+      else if (alias === aliases[0] || alias === key || alias in out) out[alias] = value;
+    }
+  }
+  if (preset.customIncludeBody) {
+    const clean = stripConnectionCredentials(preset.customIncludeBody).value;
+    if (typeof out.custom_include_body === 'string') {
+      const body = JSON.stringify(clean);
+      try {
+        if (JSON.stringify(JSON.parse(out.custom_include_body)) !== body)
+          out.custom_include_body = body;
+      } catch {
+        out.custom_include_body = body;
+      }
+    } else out.custom_include_body = clean;
+  }
+  return stripConnectionCredentials(out).value;
+}
+
+export function serializeTavernPresetJson(preset: TavernPreset): string {
+  return JSON.stringify(currentPresetFields(preset), null, 2);
+}
+
 export function togglePresetPromptOrder(preset: TavernPreset, identifier: string): TavernPreset {
-  const nextOrder = preset.order.map((entry) =>
-    entry.identifier === identifier ? { ...entry, enabled: !entry.enabled } : entry,
-  );
-  const targetNow = nextOrder.find((e) => e.identifier === identifier)?.enabled;
-  const nextPrompts = preset.prompts.map((p) =>
-    p.identifier === identifier && targetNow !== undefined ? { ...p, enabled: targetNow } : p,
-  );
+  // A shared definition must not leak its switch to another character's list.
   return {
     ...preset,
-    order: nextOrder,
-    prompts: nextPrompts,
+    order: preset.order.map((row) =>
+      row.identifier === identifier ? { ...row, enabled: !row.enabled } : row,
+    ),
     updatedAt: Date.now(),
   };
 }
 
-/**
- * Moves a prompt entry up (-1) or down (+1) in the preset's active order list.
- */
 export function movePresetPromptOrder(
   preset: TavernPreset,
   identifier: string,
   delta: -1 | 1,
 ): TavernPreset {
-  const idx = preset.order.findIndex((e) => e.identifier === identifier);
-  if (idx === -1) return preset;
+  const idx = preset.order.findIndex((row) => row.identifier === identifier);
   const targetIdx = idx + delta;
-  if (targetIdx < 0 || targetIdx >= preset.order.length) return preset;
-
-  const nextOrder = [...preset.order];
-  const [moved] = nextOrder.splice(idx, 1);
-  nextOrder.splice(targetIdx, 0, moved);
-
-  return {
-    ...preset,
-    order: nextOrder,
-    updatedAt: Date.now(),
-  };
+  if (idx < 0 || targetIdx < 0 || targetIdx >= preset.order.length) return preset;
+  const order = [...preset.order];
+  const [moved] = order.splice(idx, 1);
+  order.splice(targetIdx, 0, moved);
+  return { ...preset, order, updatedAt: Date.now() };
 }
-

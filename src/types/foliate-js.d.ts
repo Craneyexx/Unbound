@@ -14,6 +14,7 @@ declare module 'foliate-js/view.js' {
   }
 
   export interface FoliateRenderer extends HTMLElement {
+    render?: () => void;
     setStyles?: (css: string) => void;
     getContents?: () => Array<{ doc: Document; index: number }>;
   }

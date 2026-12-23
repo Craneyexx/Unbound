@@ -6,7 +6,8 @@
  * theme export files onto `ThemeOverrides` without rejecting unknown fields.
  */
 
-import type { BuiltinThemeId, ThemeOverrides, ThemeTokens } from './tokens.js';
+import { BUILTIN_THEMES, type BuiltinThemeId, type ThemeOverrides, type ThemeTokens } from './tokens.js';
+import { stripConnectionCredentials } from '../tavern/sanitize.js';
 
 export interface ParsedThemeImport {
   name: string;
@@ -14,6 +15,8 @@ export interface ParsedThemeImport {
   presetId?: BuiltinThemeId;
   overrides: ThemeOverrides;
   appliedKeys: string[];
+  /** Unrecognized values travel with the file. They never become active CSS tokens. */
+  raw: Record<string, unknown>;
 }
 
 const VALID_CSS_COLOR_RE =
@@ -24,6 +27,17 @@ function pickColor(raw: unknown): string | undefined {
   const trimmed = raw.trim();
   if (!trimmed || !VALID_CSS_COLOR_RE.test(trimmed)) return undefined;
   return trimmed;
+}
+
+/** A theme is imported as local data. Retain external references for round trips,
+ * but do not activate a stylesheet which would make its own network requests. */
+export function themeLoadsResources(css: string): boolean {
+  const normalized = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\\(?:\r\n|[\n\r\f])/g, '')
+    .replace(/\\([0-9a-f]{1,6})\s?|\\(.)/gi, (_, hex, char) =>
+      hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)) : char,
+    );
+  return /@import\b|image-set\s*\(|\burl\s*\((?!\s*['"]?(?:data:|#))/i.test(normalized);
 }
 
 /**
@@ -63,7 +77,7 @@ export function parseThemeImportJson(rawJson: string, fallbackName = '自定义�
     throw new Error('主题文件必须是 JSON 对象。');
   }
 
-  const obj = parsed as Record<string, unknown>;
+  const obj = stripConnectionCredentials(parsed as Record<string, unknown>).value;
   const appliedKeys: string[] = [];
 
   // Native Unbound theme format
@@ -73,48 +87,24 @@ export function parseThemeImportJson(rawJson: string, fallbackName = '自定义�
         ? (obj.overrides as Record<string, unknown>)
         : {};
     const overrides: ThemeOverrides = {};
-    for (const k of [
-      'bgCanvas',
-      'bgSurface',
-      'bgElevated',
-      'textPrimary',
-      'textSecondary',
-      'textMuted',
-      'accentPrimary',
-      'accentPrimarySoft',
-      'accentSecondary',
-      'borderSubtle',
-      'borderStrong',
-      'fontReading',
-      'fontUi',
-    ] as const) {
-      if (typeof rawOv[k] === 'string' && rawOv[k].trim()) {
-        overrides[k] = rawOv[k].trim();
-        appliedKeys.push(k);
-      }
-    }
-    if (typeof rawOv.readingFontSizePx === 'number') {
-      overrides.readingFontSizePx = rawOv.readingFontSizePx;
-      appliedKeys.push('readingFontSizePx');
-    }
-    if (typeof rawOv.readingLineHeight === 'number') {
-      overrides.readingLineHeight = rawOv.readingLineHeight;
-      appliedKeys.push('readingLineHeight');
-    }
-    if (typeof rawOv.radiusCardPx === 'number') {
-      overrides.radiusCardPx = rawOv.radiusCardPx;
-      appliedKeys.push('radiusCardPx');
-    }
-    if (typeof rawOv.customCss === 'string') {
-      overrides.customCss = rawOv.customCss;
-      appliedKeys.push('customCss');
+    for (const [key, sample] of Object.entries(BUILTIN_THEMES.paper)) {
+      if (['name', 'id', 'subtitle'].includes(key)) continue;
+      const value = rawOv[key];
+      if (typeof value !== typeof sample) continue;
+      if (key === 'colorScheme' && value !== 'light' && value !== 'dark') continue;
+      if (typeof value === 'string' && key !== 'customCss' && !value.trim()) continue;
+      if (typeof value === 'number' && (!Number.isFinite(value) || value < 0)) continue;
+      Object.assign(overrides, { [key]: value });
+      appliedKeys.push(key);
     }
 
     const presetId: BuiltinThemeId | undefined =
-      obj.presetId === 'paper' || obj.presetId === 'ink-night' ? obj.presetId : undefined;
+      obj.presetId === 'paper' || obj.presetId === 'ink-night' || obj.presetId === 'clear'
+        ? obj.presetId : undefined;
     return {
       name: (typeof obj.name === 'string' && obj.name.trim()) || fallbackName,
       source: 'unbound-theme',
+      raw: obj,
       presetId,
       overrides,
       appliedKeys,
@@ -161,10 +151,6 @@ export function parseThemeImportJson(rawJson: string, fallbackName = '自定义�
     appliedKeys.push('custom_css');
   }
 
-  if (appliedKeys.length === 0) {
-    throw new Error('未在 JSON 中识别到酒馆主题色值或 custom_css 字段。');
-  }
-
   // Infer day/night base preset from canvas or text luminance
   let inferredPreset: BuiltinThemeId | undefined;
   const bgLum = overrides.bgCanvas ? estimateLuminance(overrides.bgCanvas) : null;
@@ -178,6 +164,7 @@ export function parseThemeImportJson(rawJson: string, fallbackName = '自定义�
   return {
     name: (typeof obj.name === 'string' && obj.name.trim()) || fallbackName,
     source: 'sillytavern-theme',
+    raw: obj,
     presetId: inferredPreset,
     overrides,
     appliedKeys,
@@ -188,31 +175,48 @@ export function exportUnboundThemeJson(
   name: string,
   presetId: BuiltinThemeId,
   tokens: ThemeTokens,
+  raw?: Record<string, unknown>,
 ): string {
+  const source = stripConnectionCredentials(raw ?? {}).value;
+  const overrides = Object.fromEntries(
+    Object.entries(tokens).filter(([key]) => !['name', 'id', 'subtitle'].includes(key)),
+  );
+  const prior = source.overrides;
   return JSON.stringify(
     {
+      ...source,
+      ...('custom_css' in source ? { custom_css: tokens.customCss } : {}),
       format: 'unbound.theme.v1',
       name,
       presetId,
       overrides: {
-        bgCanvas: tokens.bgCanvas,
-        bgSurface: tokens.bgSurface,
-        bgElevated: tokens.bgElevated,
-        textPrimary: tokens.textPrimary,
-        textSecondary: tokens.textSecondary,
-        textMuted: tokens.textMuted,
-        accentPrimary: tokens.accentPrimary,
-        accentPrimarySoft: tokens.accentPrimarySoft,
-        accentSecondary: tokens.accentSecondary,
-        borderSubtle: tokens.borderSubtle,
-        borderStrong: tokens.borderStrong,
-        readingFontSizePx: tokens.readingFontSizePx,
-        readingLineHeight: tokens.readingLineHeight,
-        radiusCardPx: tokens.radiusCardPx,
-        customCss: tokens.customCss,
+        ...(typeof prior === 'object' && prior && !Array.isArray(prior) ? prior : {}),
+        ...overrides,
       },
     },
     null,
     2,
   );
+}
+
+/** Native SillyTavern field names keep the theme usable outside this app. */
+export function exportTavernThemeJson(tokens: ThemeTokens, raw?: Record<string, unknown>): string {
+  const source = stripConnectionCredentials(raw ?? {}).value;
+  if (source.format === 'unbound.theme.v1') {
+    delete source.format;
+    delete source.presetId;
+    delete source.overrides;
+  }
+  return JSON.stringify({
+    ...source,
+    name: source.name || tokens.name,
+    main_text_color: tokens.textPrimary,
+    italics_text_color: tokens.textSecondary,
+    quote_text_color: tokens.accentPrimary,
+    chat_tint_color: tokens.bgCanvas,
+    bot_mes_blur_tint_color: tokens.bgSurface,
+    blur_tint_color: tokens.bgElevated,
+    border_color: tokens.borderSubtle,
+    custom_css: tokens.customCss,
+  }, null, 2);
 }

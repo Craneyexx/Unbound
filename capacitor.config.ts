@@ -3,14 +3,15 @@ import type { CapacitorConfig } from '@capacitor/cli';
 const config: CapacitorConfig = {
   appId: 'app.unbound.story',
   appName: '未完',
+  loggingBehavior: 'none',
   webDir: 'dist',
   ios: {
-    contentInset: 'automatic',
+    contentInset: 'never',
     scheme: 'Unbound',
   },
   android: {
     allowMixedContent: true,
-    backgroundColor: '#141311',
+    backgroundColor: '#F3F0EA',
   },
   plugins: {
     CapacitorSQLite: {

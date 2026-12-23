@@ -19,11 +19,20 @@
       "category": "books",
       "versions": [
         {
+          "version": "0.4.0",
+          "buildVersion": "4",
+          "date": "2026-12-23T14:30:00+08:00",
+          "localizedDescription": "v0.4.0 旗舰加固版：补齐四阶段全量体验（沉浸阅读器/文学剧场/酒馆工坊/设置与向量召回），完成双端原生桥加固（iOS 并发与导出防锁死、Android 导出防崩与 SSE 防缓冲）、空白剧场首发解锁、EPUB 分页触控与字体修复、沙盒卡片严格 CSP、流式思考实时反馈、真实位置书签与搜索定位、全剧场内联确认与高频质感补丁。",
+          "downloadURL": "https://github.com/wan780839395-cyber/Unbound/releases/download/v0.4.0/Unbound-unsigned.ipa",
+          "minOSVersion": "16.6",
+          "size": 12000000
+        },
+        {
           "version": "0.3.0",
           "buildVersion": "3",
           "date": "2026-12-21T10:35:00+08:00",
           "localizedDescription": "M3 里程碑：新增书内搜正文与「回到搜索前」、去重文字锚点书签、酒馆主题扩展 JSON 导入导出、M2 全套玩法（原著防剧透双跳召回/分支记忆账本/分支树/角色防OOC锁定/命运骰子/零OOC导演生图/开放归档互通）与 AltStore/SideStore 订阅源。",
-          "downloadURL": "https://github.com/wan780839395-cyber/Unbound/releases/latest/download/Unbound-unsigned.ipa",
+          "downloadURL": "https://github.com/wan780839395-cyber/Unbound/releases/download/v0.3.0/Unbound-unsigned.ipa",
           "minOSVersion": "16.6",
           "size": 12000000
         }
@@ -37,6 +46,14 @@
     }
   ],
   "news": [
+    {
+      "title": "未完 Unbound 0.4.0 旗舰加固版发布",
+      "identifier": "unbound-release-0-4-0",
+      "caption": "全四阶段就绪 + P0/P1/P2 全量审计加固，双端原生桥与移动端阅读/剧场体验全面升级。",
+      "date": "2026-12-23T14:30:00+08:00",
+      "tintColor": "#A64B3A",
+      "appID": "app.unbound.story"
+    },
     {
       "title": "未完 Unbound 0.3.0 (M3) 发布",
       "identifier": "unbound-release-0-3-0",

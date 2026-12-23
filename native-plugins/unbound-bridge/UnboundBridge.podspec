@@ -7,7 +7,7 @@ Pod::Spec.new do |s|
   s.version = package['version']
   s.summary = package['description']
   s.license = 'MIT'
-  s.homepage = 'https://github.com/unbound-story/unbound'
+  s.homepage = 'https://github.com/wan780839395-cyber/Unbound'
   s.author = 'Unbound'
   s.source = { :path => '.' }
   s.source_files = 'ios/Sources/UnboundBridgePlugin/**/*.{swift,h,m}'

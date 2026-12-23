@@ -1,24 +1,7 @@
 import Capacitor
 import Foundation
 import Security
-
-private actor StreamTaskRegistry {
-    private var tasks: [String: Task<Void, Never>] = [:]
-
-    func set(_ id: String, task: Task<Void, Never>) {
-        tasks[id]?.cancel()
-        tasks[id] = task
-    }
-
-    func cancel(_ id: String) {
-        tasks[id]?.cancel()
-        tasks.removeValue(forKey: id)
-    }
-
-    func remove(_ id: String) {
-        tasks.removeValue(forKey: id)
-    }
-}
+import UIKit
 
 /// Splits out any incomplete trailing UTF-8 sequence (1..3 bytes) so multi-byte CJK
 /// characters split across network packets never decode into replacement characters.
@@ -53,11 +36,296 @@ private func splitCompleteUtf8Prefix(_ bytes: [UInt8]) -> (complete: [UInt8], re
     return (bytes, [])
 }
 
+@MainActor
+private final class ExportPickerCoordinator: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+    private var activeCall: CAPPluginCall?
+    private var activeFolder: URL?
+
+    var isBusy: Bool {
+        activeCall != nil
+    }
+
+    func present(
+        from presenter: UIViewController,
+        fileURL: URL,
+        folder: URL,
+        call: CAPPluginCall
+    ) {
+        let picker = UIDocumentPickerViewController(forExporting: [fileURL], asCopy: true)
+        picker.delegate = self
+        picker.presentationController?.delegate = self
+        picker.isModalInPresentation = true
+        if let popover = picker.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX,
+                y: presenter.view.bounds.midY,
+                width: 0,
+                height: 0
+            )
+            popover.permittedArrowDirections = []
+        }
+        activeFolder = folder
+        activeCall = call
+        presenter.present(picker, animated: true)
+    }
+
+    func finish(_ saved: Bool) {
+        let folder = activeFolder
+        let call = activeCall
+        activeFolder = nil
+        activeCall = nil
+        if let folder {
+            try? FileManager.default.removeItem(at: folder)
+        }
+        call?.resolve(["saved": saved])
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        finish(false)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        finish(!urls.isEmpty)
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        finish(false)
+    }
+}
+
+private final class ActiveStreamEntry {
+    let streamId: String
+    var task: URLSessionDataTask?
+    var carry: [UInt8] = []
+    var cancelled = false
+    var finished = false
+
+    init(streamId: String) {
+        self.streamId = streamId
+    }
+}
+
+private final class StreamSessionManager: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    typealias EventSink = @Sendable (String, [String: Any]) -> Void
+
+    private let lock = NSLock()
+    private var entriesById: [String: ActiveStreamEntry] = [:]
+    private var entriesByTask: [Int: ActiveStreamEntry] = [:]
+    private let emit: EventSink
+    private lazy var session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieAcceptPolicy = .never
+        config.httpShouldSetCookies = false
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.waitsForConnectivity = false
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForRequest = 600
+        config.timeoutIntervalForResource = 3600
+        let queue = OperationQueue()
+        queue.name = "app.unbound.bridge.stream"
+        queue.maxConcurrentOperationCount = 4
+        return URLSession(configuration: config, delegate: self, delegateQueue: queue)
+    }()
+
+    init(emit: @escaping EventSink) {
+        self.emit = emit
+        super.init()
+    }
+
+    func start(streamId: String, request: URLRequest) -> Bool {
+        lock.lock()
+        if entriesById[streamId] != nil {
+            lock.unlock()
+            return false
+        }
+        let entry = ActiveStreamEntry(streamId: streamId)
+        let task = session.dataTask(with: request)
+        entry.task = task
+        entriesById[streamId] = entry
+        entriesByTask[task.taskIdentifier] = entry
+        lock.unlock()
+
+        task.resume()
+        return true
+    }
+
+    func cancel(streamId: String) {
+        var taskToCancel: URLSessionDataTask?
+        var shouldEmitDone = false
+
+        lock.lock()
+        if let entry = entriesById.removeValue(forKey: streamId) {
+            entry.cancelled = true
+            taskToCancel = entry.task
+            if let taskId = entry.task?.taskIdentifier {
+                entriesByTask.removeValue(forKey: taskId)
+            }
+            if !entry.finished {
+                entry.finished = true
+                shouldEmitDone = true
+            }
+        }
+        lock.unlock()
+
+        taskToCancel?.cancel()
+        if shouldEmitDone {
+            emit("streamDone", ["streamId": streamId])
+        }
+    }
+
+    func invalidateAll() {
+        var entries: [ActiveStreamEntry] = []
+        lock.lock()
+        entries = Array(entriesById.values)
+        entriesById.removeAll()
+        entriesByTask.removeAll()
+        for entry in entries {
+            entry.cancelled = true
+            entry.finished = true
+        }
+        lock.unlock()
+
+        session.invalidateAndCancel()
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        lock.lock()
+        let entry = entriesByTask[dataTask.taskIdentifier]
+        let alive = entry != nil && !(entry?.cancelled ?? true) && !(entry?.finished ?? true)
+        let streamId = entry?.streamId
+        lock.unlock()
+
+        guard alive, let streamId else {
+            completionHandler(.cancel)
+            return
+        }
+
+        var status = 0
+        var responseHeaders: [String: String] = [:]
+        if let httpResp = response as? HTTPURLResponse {
+            status = httpResp.statusCode
+            for (k, v) in httpResp.allHeaderFields {
+                responseHeaders[String(describing: k).lowercased()] = String(describing: v)
+            }
+        }
+
+        emit("streamOpen", [
+            "streamId": streamId,
+            "status": status,
+            "headers": responseHeaders,
+        ])
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard !data.isEmpty else { return }
+
+        var chunkText: String?
+        var streamId: String?
+
+        lock.lock()
+        if let entry = entriesByTask[dataTask.taskIdentifier], !entry.cancelled, !entry.finished {
+            streamId = entry.streamId
+            var combined: [UInt8]
+            if entry.carry.isEmpty {
+                combined = [UInt8](data)
+            } else {
+                combined = entry.carry
+                combined.append(contentsOf: data)
+            }
+            let (complete, remainder) = splitCompleteUtf8Prefix(combined)
+            entry.carry = remainder
+            if !complete.isEmpty {
+                chunkText = String(decoding: complete, as: UTF8.self)
+            }
+        }
+        lock.unlock()
+
+        if let streamId, let chunkText {
+            emit("streamChunk", [
+                "streamId": streamId,
+                "chunk": chunkText,
+            ])
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        var streamId: String?
+        var trailingText: String?
+        var cancelled = false
+        var shouldEmit = false
+
+        lock.lock()
+        if let entry = entriesByTask.removeValue(forKey: task.taskIdentifier) {
+            if entriesById[entry.streamId] === entry {
+                entriesById.removeValue(forKey: entry.streamId)
+            }
+            streamId = entry.streamId
+            cancelled = entry.cancelled
+            if !entry.finished {
+                entry.finished = true
+                shouldEmit = true
+                if !cancelled && error == nil && !entry.carry.isEmpty {
+                    trailingText = String(decoding: entry.carry, as: UTF8.self)
+                    entry.carry.removeAll()
+                }
+            }
+        }
+        lock.unlock()
+
+        guard shouldEmit, let streamId else { return }
+
+        if let trailingText {
+            emit("streamChunk", [
+                "streamId": streamId,
+                "chunk": trailingText,
+            ])
+        }
+
+        if cancelled {
+            emit("streamDone", ["streamId": streamId])
+            return
+        }
+
+        if let error {
+            let nsErr = error as NSError
+            if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+                emit("streamDone", ["streamId": streamId])
+            } else {
+                let desc = String(nsErr.localizedDescription.prefix(160))
+                emit("streamError", [
+                    "streamId": streamId,
+                    "message": "Transport error (\(nsErr.domain) \(nsErr.code)): \(desc)",
+                ])
+            }
+        } else {
+            emit("streamDone", ["streamId": streamId])
+        }
+    }
+}
+
 @objc(UnboundBridgePlugin)
 public class UnboundBridgePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "UnboundBridgePlugin"
     public let jsName = "UnboundBridge"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "exportCopy", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "startStream", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "abortStream", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "vaultInfo", returnType: CAPPluginReturnPromise),
@@ -67,23 +335,62 @@ public class UnboundBridgePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "vaultListKeys", returnType: CAPPluginReturnPromise),
     ]
 
-    private let registry = StreamTaskRegistry()
     private let keychainService = "app.unbound.story.vault"
-    private lazy var streamSession: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieAcceptPolicy = .never
-        config.httpShouldSetCookies = false
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.waitsForConnectivity = false
-        return URLSession(configuration: config)
-    }()
+    private var exportCoordinator: ExportPickerCoordinator?
+    private lazy var streamManager = StreamSessionManager { [weak self] eventName, data in
+        self?.notifyListeners(eventName, data: data)
+    }
+
+    deinit {
+        streamManager.invalidateAll()
+    }
+
+    @objc func exportCopy(_ call: CAPPluginCall) {
+        guard let token = call.getString("token"), token.count == 32,
+              token.allSatisfy({ $0.isHexDigit && $0.isASCII }),
+              let name = call.getString("name"), !name.isEmpty,
+              name != ".", name != "..",
+              !name.contains("/"), !name.contains("\\"), !name.contains(":"), !name.contains("\0"),
+              let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            call.reject("Invalid export")
+            return
+        }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                let coordinator = self.exportCoordinator ?? ExportPickerCoordinator()
+                self.exportCoordinator = coordinator
+                guard !coordinator.isBusy,
+                      let presenter = self.bridge?.viewController,
+                      presenter.view.window != nil,
+                      presenter.presentedViewController == nil else {
+                    call.reject("Document picker unavailable")
+                    return
+                }
+                let folder = cache.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                let output = folder.appendingPathComponent(name)
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+                    try FileManager.default.moveItem(
+                        at: cache.appendingPathComponent("unbound-export-" + token),
+                        to: output
+                    )
+                    coordinator.present(from: presenter, fileURL: output, folder: folder, call: call)
+                } catch {
+                    try? FileManager.default.removeItem(at: folder)
+                    call.reject("Cannot prepare export")
+                }
+            }
+        }
+    }
 
     @objc func startStream(_ call: CAPPluginCall) {
         guard let streamId = call.getString("streamId"), !streamId.isEmpty else {
             call.reject("Missing streamId")
             return
         }
-        guard let urlString = call.getString("url"), let url = URL(string: urlString) else {
+        guard let urlString = call.getString("url"), let url = URL(string: urlString),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              url.host != nil, url.user == nil, url.password == nil else {
             call.reject("Invalid url")
             return
         }
@@ -99,102 +406,42 @@ public class UnboundBridgePlugin: CAPPlugin, CAPBridgedPlugin {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.httpShouldHandleCookies = false
 
+        var hasAcceptEncoding = false
         for (key, value) in headers {
             if let str = value as? String {
+                if key.caseInsensitiveCompare("Accept-Encoding") == .orderedSame {
+                    hasAcceptEncoding = true
+                }
                 request.setValue(str, forHTTPHeaderField: key)
             }
         }
-        if let body {
+        if !hasAcceptEncoding {
+            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        }
+        if let body, method != "GET", method != "HEAD" {
             request.httpBody = Data(body.utf8)
         }
 
-        let task = Task { [weak self] in
-            guard let self else { return }
-            defer {
-                Task { await self.registry.remove(streamId) }
-            }
-
-            do {
-                let (asyncBytes, response) = try await self.streamSession.bytes(for: request)
-                var status = 0
-                var responseHeaders: [String: String] = [:]
-                if let httpResp = response as? HTTPURLResponse {
-                    status = httpResp.statusCode
-                    for (k, v) in httpResp.allHeaderFields {
-                        responseHeaders[String(describing: k).lowercased()] = String(describing: v)
-                    }
-                }
-
-                self.notifyListeners("streamOpen", data: [
-                    "streamId": streamId,
-                    "status": status,
-                    "headers": responseHeaders,
-                ])
-
-                var pending: [UInt8] = []
-                pending.reserveCapacity(4096)
-
-                for try await byte in asyncBytes {
-                    if Task.isCancelled { break }
-                    pending.append(byte)
-
-                    if byte == 0x0A || pending.count >= 4096 {
-                        let (complete, remainder) = splitCompleteUtf8Prefix(pending)
-                        pending = remainder
-                        if !complete.isEmpty {
-                            let text = String(decoding: complete, as: UTF8.self)
-                            self.notifyListeners("streamChunk", data: [
-                                "streamId": streamId,
-                                "chunk": text,
-                            ])
-                        }
-                    }
-                }
-
-                if !Task.isCancelled && !pending.isEmpty {
-                    let text = String(decoding: pending, as: UTF8.self)
-                    self.notifyListeners("streamChunk", data: [
-                        "streamId": streamId,
-                        "chunk": text,
-                    ])
-                }
-
-                self.notifyListeners("streamDone", data: ["streamId": streamId])
-            } catch is CancellationError {
-                self.notifyListeners("streamDone", data: ["streamId": streamId])
-            } catch {
-                if Task.isCancelled {
-                    self.notifyListeners("streamDone", data: ["streamId": streamId])
-                } else {
-                    self.notifyListeners("streamError", data: [
-                        "streamId": streamId,
-                        "message": error.localizedDescription,
-                    ])
-                }
-            }
+        if streamManager.start(streamId: streamId, request: request) {
+            call.resolve(["streamId": streamId])
+        } else {
+            call.reject("Duplicate stream")
         }
-
-        Task { [registry] in
-            await registry.set(streamId, task: task)
-        }
-        call.resolve(["streamId": streamId])
     }
 
     @objc func abortStream(_ call: CAPPluginCall) {
-        guard let streamId = call.getString("streamId"), !streamId.isEmpty else {
-            call.resolve()
-            return
+        if let streamId = call.getString("streamId"), !streamId.isEmpty {
+            streamManager.cancel(streamId: streamId)
         }
-        Task { [registry] in
-            await registry.cancel(streamId)
-            call.resolve()
-        }
+        call.resolve()
     }
 
     @objc func vaultInfo(_ call: CAPPluginCall) {
+        // GenericPassword Keychain items are device-encrypted by iOS Data Protection
+        // (AfterFirstUnlockThisDeviceOnly), not direct Secure Enclave signing keys.
         call.resolve([
             "backend": "ios-keychain",
-            "hardwareBacked": true,
+            "hardwareBacked": false,
         ])
     }
 
@@ -212,9 +459,14 @@ public class UnboundBridgePlugin: CAPPlugin, CAPBridgedPlugin {
             kSecAttrAccount as String: key,
         ]
 
-        let deleteStatus = SecItemDelete(query as CFDictionary)
-        if deleteStatus != errSecSuccess && deleteStatus != errSecItemNotFound {
-            call.reject("Keychain delete before update failed: \(deleteStatus)")
+        let update = [kSecValueData as String: data] as CFDictionary
+        let updateStatus = SecItemUpdate(query as CFDictionary, update)
+        if updateStatus == errSecSuccess {
+            call.resolve()
+            return
+        }
+        guard updateStatus == errSecItemNotFound else {
+            call.reject("Keychain update failed: \(updateStatus)")
             return
         }
 

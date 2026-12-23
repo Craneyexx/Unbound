@@ -1,7 +1,7 @@
 {
   "name": "unbound-app",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "build:bridge": "npm --prefix native-plugins/unbound-bridge run build",
@@ -11,6 +11,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
+    "test:e2e:webkit": "playwright test --config tests/playwright.webkit.config.ts",
     "test:android:emu": "powershell -ExecutionPolicy Bypass -File scripts/test-android-emu.ps1",
     "icons:generate": "node scripts/generate-native-icons.mjs",
     "build:android:local": "powershell -ExecutionPolicy Bypass -File scripts/build-android.ps1",
@@ -24,10 +25,13 @@
     "@capacitor/android": "^8.7.1",
     "@capacitor/core": "^8.7.1",
     "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/haptics": "^8.0.3",
     "@capacitor/ios": "^8.7.1",
+    "@fontsource-variable/noto-serif-sc": "^5.3.2",
     "foliate-js": "^1.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "three": "^0.188.0",
     "unbound-bridge": "file:./native-plugins/unbound-bridge"
   },
   "devDependencies": {
@@ -36,6 +40,7 @@
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.3.1",
     "typescript": "^5.8.3",
     "vite": "^8.4.4",

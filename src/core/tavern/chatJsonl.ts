@@ -4,13 +4,24 @@
  * Preserves swipes, swipe_id, extra metadata, and variables verbatim.
  */
 
+import { stripConnectionCredentials } from './sanitize.js';
+
 export interface ChatTurnMessage {
+  unknownFields?: Record<string, unknown>;
+  originalSendDate?: unknown;
   id: string;
   role: 'user' | 'assistant' | 'system';
   name: string;
+  /** Local cast identity for regenerating a turn after a rename. */
+  speakerCastId?: string;
   content: string;
   reasoning?: string;
   swipes: string[];
+  /** A card's alternate openings may initialize different local variables.
+   * Keep this private metadata out of standard chat JSONL exports. */
+  openingVariables?: Record<string,string>[];
+  /** Overridden or removed since the opening. Never reapply from another Swipe. */
+  openingVariableOverrides?: string[];
   swipeIndex: number;
   createdAt: number;
   extra?: Record<string, unknown>;
@@ -34,13 +45,13 @@ export function parseChatJsonl(rawText: string): ImportedJsonlChat {
   let header: Record<string, unknown> = {};
   let userName = '你';
   let characterName = '叙事者';
-  const variables: Record<string, string> = {};
+  const variables: Record<string, string> = Object.create(null);
   const messages: ChatTurnMessage[] = [];
 
   lines.forEach((line, idx) => {
     let obj: Record<string, unknown>;
     try {
-      obj = JSON.parse(line) as Record<string, unknown>;
+      obj = stripConnectionCredentials(JSON.parse(line) as Record<string, unknown>).value;
     } catch {
       throw new Error(`第 ${idx + 1} 行不是有效的 JSON。`);
     }
@@ -89,7 +100,21 @@ export function parseChatJsonl(rawText: string): ImportedJsonlChat {
         : undefined;
     const reasoning = typeof extra?.reasoning === 'string' ? extra.reasoning : undefined;
 
+    const unknownFields = { ...obj };
+    for (const field of [
+      'name',
+      'is_user',
+      'is_system',
+      'mes',
+      'swipes',
+      'swipe_id',
+      'extra',
+      'send_date',
+    ])
+      delete unknownFields[field];
     messages.push({
+      unknownFields,
+      originalSendDate: obj.send_date,
       id: `msg_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
       role,
       name:
@@ -121,28 +146,50 @@ export function serializeChatJsonl(params: {
   variables: Record<string, string>;
   headerExtra?: Record<string, unknown>;
 }): string {
-  const headerLine = JSON.stringify({
+  const encode = (data: unknown) => JSON.stringify(stripConnectionCredentials(data).value);
+  const meta = params.headerExtra?.chat_metadata;
+  // The editor uses strings. Preserve untouched object/boolean/number variables
+  // when writing the original SillyTavern format back out.
+  const savedVars =
+    meta && typeof meta === 'object' ? (meta as Record<string, unknown>).variables : undefined;
+  const variables = Object.fromEntries(
+    Object.entries(params.variables).map(([key, value]) => {
+      const old =
+        savedVars &&
+        typeof savedVars === 'object' &&
+        Object.prototype.hasOwnProperty.call(savedVars, key)
+          ? (savedVars as Record<string, unknown>)[key]
+          : undefined;
+      return [key, typeof old !== 'string' && JSON.stringify(old) === value ? old : value];
+    }),
+  );
+  const headerLine = encode({
     ...(params.headerExtra ?? {}),
     user_name: params.userName,
     character_name: params.characterName,
-    create_date: new Date().toISOString(),
+    create_date: params.headerExtra?.create_date ?? new Date().toISOString(),
     chat_metadata: {
-      variables: params.variables,
+      ...(meta && typeof meta === 'object' ? meta : {}),
+      variables,
     },
   });
 
   const msgLines = params.messages.map((m) =>
-    JSON.stringify({
+    encode({
+      ...m.unknownFields,
       name: m.name,
       is_user: m.role === 'user',
       is_system: m.role === 'system',
-      send_date: new Date(m.createdAt).toISOString(),
+      send_date: m.originalSendDate ?? new Date(m.createdAt).toISOString(),
       mes: m.content,
       swipes: m.swipes.length > 0 ? m.swipes : [m.content],
       swipe_id: m.swipeIndex,
       extra: {
         ...(m.extra ?? {}),
-        ...(m.reasoning ? { reasoning: m.reasoning } : {}),
+        // Imported extra belongs to the original swipe. Never revive that
+        // swipe's reasoning when the selected one has none.
+        reasoning:
+          m.reasoning ?? (typeof m.extra?.reasoning === 'string' ? undefined : m.extra?.reasoning),
       },
     }),
   );

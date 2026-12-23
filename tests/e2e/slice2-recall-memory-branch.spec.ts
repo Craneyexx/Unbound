@@ -76,6 +76,8 @@ test.describe('Unbound Slice 2: Spoiler-Safe Dual-Hop Recall, Branch Memory Repa
 
     // 1. Configure a mock HTTPS model route
     await page.getByTestId('tab-settings').click();
+    await page.getByTestId('settings-routes').click();
+    await page.getByTestId('route-add').click();
     await page.getByTestId('input-endpoint-url').fill('https://mock-slice2.local/v1');
     await page.getByTestId('input-model-name').fill('slice2-mock-model');
     await page.getByTestId('btn-save-route').click();
@@ -129,6 +131,7 @@ test.describe('Unbound Slice 2: Spoiler-Safe Dual-Hop Recall, Branch Memory Repa
 
     // 5. Open Drawer -> pending item present -> preview repair does NOT send network early -> confirm sends repair!
     await page.getByTestId('btn-open-theater-drawer').click();
+    await page.getByTestId('drawer-tab-memory').click();
     await expect(page.getByTestId('memory-pending-item')).toHaveCount(1);
     const callsBeforePreview = chatCallCount;
     await page.getByTestId('btn-preview-memory-repair').click();
@@ -144,7 +147,8 @@ test.describe('Unbound Slice 2: Spoiler-Safe Dual-Hop Recall, Branch Memory Repa
 
     // 6. Fork non-destructively from the last turn (ZERO extra model calls!)
     const callsBeforeFork = chatCallCount;
-    await page.getByTestId('btn-fork-turn').last().click();
+    await page.getByTestId('btn-turn-more').last().click();
+    await page.getByTestId('btn-fork-turn').click();
     expect(chatCallCount).toBe(callsBeforeFork);
 
     // Continue on child branch -> key returned to 我
@@ -152,8 +156,8 @@ test.describe('Unbound Slice 2: Spoiler-Safe Dual-Hop Recall, Branch Memory Repa
     await page.getByTestId('btn-send-action').click();
     await expect(page.getByTestId('theater-stage')).toContainText('阿宁把铜钥匙还给了我。');
 
-    // Open Drawer -> verify 2-node branch tree & parent diff showing 阿宁 vs 我
-    await page.getByTestId('btn-open-theater-drawer').click();
+    // Open the title to compare the inherited facts with the current line
+    await page.getByTestId('btn-open-branches').click();
     await expect(page.getByTestId('branch-tree-node')).toHaveCount(2);
     await page.getByTestId('btn-toggle-branch-diff').click();
     await expect(page.getByTestId('branch-diff-panel')).toContainText('父分支：');

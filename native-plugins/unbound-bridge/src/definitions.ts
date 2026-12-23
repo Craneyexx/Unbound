@@ -37,6 +37,7 @@ export interface NativeVaultInfo {
 export interface UnboundBridgePlugin {
   startStream(options: NativeStreamRequest): Promise<{ streamId: string }>;
   abortStream(options: { streamId: string }): Promise<void>;
+  exportCopy?(options: { token: string; name: string; mime: string }): Promise<{ saved: boolean }>;
   vaultInfo(): Promise<NativeVaultInfo>;
   vaultSet(options: { key: string; value: string }): Promise<void>;
   vaultGet(options: { key: string }): Promise<{ value: string | null }>;

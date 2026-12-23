@@ -100,7 +100,18 @@ export class UnboundBridgeStreamAdapter implements StreamHttpPort {
       streamId,
       completed,
       abort: async () => {
-        await UnboundBridge.abortStream({ streamId });
+        const entry = this.pending.get(streamId);
+        if (entry && !entry.settled) {
+          entry.settled = true;
+          this.pending.delete(streamId);
+          entry.callbacks.onDone?.();
+          entry.resolveDone();
+        }
+        try {
+          await UnboundBridge.abortStream({ streamId });
+        } catch {
+          // Stream already settled locally; ignore bridge cancel errors.
+        }
       },
     };
   }
@@ -112,9 +123,9 @@ export class UnboundBridgeVaultAdapter implements SecretVaultPort {
     return {
       backendKind: info.backend,
       hardwareBacked: info.hardwareBacked,
-      warning: info.hardwareBacked
+      warning: info.backend !== 'web-dev-isolated'
         ? undefined
-        : '当前为浏览器本地开发模式：密钥仅存在当前会话隔离区，真机安装后将自动切换为 iOS Keychain / Android KeyStore。',
+        : '当前为浏览器本地开发模式：密钥仅在页面内存，刷新即清空，真机安装后将自动切换为 iOS Keychain / Android KeyStore。',
     };
   }
 

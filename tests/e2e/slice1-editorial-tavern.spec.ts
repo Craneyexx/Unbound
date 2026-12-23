@@ -15,6 +15,7 @@ test.describe('Unbound Slice 1: Soft Editorial UI & Tavern UX', () => {
 
     // 1. In Tavern Hub: expand built-in preset, toggle a prompt entry, and add a Quick Reply
     await page.getByTestId('tab-tavern').click();
+    await page.getByTestId('workshop-preset').click();
     await page.getByTestId('btn-expand-preset-unbound-default-preset').click();
     await expect(page.getByTestId('preset-prompt-order-list')).toBeVisible();
 
@@ -22,6 +23,9 @@ test.describe('Unbound Slice 1: Soft Editorial UI & Tavern UX', () => {
     await expect(toggleJailbreak).toHaveText('开');
     await toggleJailbreak.click();
     await expect(toggleJailbreak).toHaveText('关');
+    await page.getByTestId('close-workshop-sheet').click();
+    await page.getByTestId('workshop-qr').click();
+    await page.getByTestId('new-qr').click();
 
     await page.getByTestId('input-qr-label').fill('细看线索');
     await page.getByTestId('input-qr-message').fill('蹲下身细看地上的足迹');
@@ -39,6 +43,7 @@ test.describe('Unbound Slice 1: Soft Editorial UI & Tavern UX', () => {
     await composer.fill(initialDraft);
 
     // Click Quick Reply chip -> must NOT overwrite and must NOT navigate to Settings
+    await page.getByTestId('btn-toggle-suggestions').click();
     const qrChip = page.getByTestId('quick-reply-chip').first();
     await qrChip.click();
     await expect(composer).toHaveValue(initialDraft);
@@ -58,14 +63,15 @@ test.describe('Unbound Slice 1: Soft Editorial UI & Tavern UX', () => {
     await expect(page.getByTestId('theater-drawer')).toBeVisible();
     await page.getByTestId('btn-new-session').click();
     await page.getByTestId('btn-open-theater-drawer').click();
+    await page.getByTestId('drawer-tab-mode').click();
     await page.getByTestId('toggle-pure-tavern').click();
     await page.getByRole('button', { name: '关闭' }).click();
-    await expect(page.locator('.ub-theater-title')).toContainText('纯酒馆');
+    await expect(page.getByTestId('mode-badge')).toContainText('纯酒馆');
 
     // Reload and verify preset toggle & pure tavern mode persisted
     await page.reload();
     await page.getByTestId('tab-theater').click();
-    await expect(page.locator('.ub-theater-title')).toContainText('纯酒馆');
+    await expect(page.getByTestId('mode-badge')).toContainText('纯酒馆');
 
     expect(errors).toEqual([]);
   });
@@ -79,7 +85,7 @@ test.describe('Unbound Slice 1: Soft Editorial UI & Tavern UX', () => {
       mimeType: 'text/plain',
       buffer: Buffer.from('第一章 听雨\n夜雨敲窗，灯芯微颤。', 'utf8'),
     });
-    await expect(page.locator('.ub-book-spine')).toContainText('青');
+    await expect(page.getByTestId('book-card').locator('.ub-cover-title-text')).toContainText('青');
 
     await page.getByTestId('btn-open-book').click();
     // Starts in clean non-overlapping reading mode

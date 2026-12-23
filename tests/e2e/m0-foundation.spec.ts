@@ -15,6 +15,7 @@ test.describe('Unbound M0 Foundation', () => {
 
     // 1. Switch to Settings tab, toggle Ink Night, inject custom CSS, and run storage/file/vault probe
     await page.getByTestId('tab-settings').click();
+    await page.getByTestId('settings-appearance').click();
     await page.getByTestId('btn-theme-ink').click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink-night');
 
@@ -24,6 +25,7 @@ test.describe('Unbound M0 Foundation', () => {
       .poll(() => page.locator('#unbound-user-custom-css').textContent())
       .toBe(customCss);
 
+    await page.getByTestId('settings-advanced').click();
     await page.getByTestId('btn-run-storage-probe').click();
     await expect(page.getByTestId('storage-probe-result')).toContainText('全部通过');
 
@@ -34,44 +36,45 @@ test.describe('Unbound M0 Foundation', () => {
       .poll(() => page.locator('#unbound-user-custom-css').textContent())
       .toBe(customCss);
 
-    // 3. Switch to Theater tab and verify real incremental multi-chunk SSE streaming
-    await page.getByTestId('tab-theater').click();
+    // Diagnostics still use a real incremental SSE stream, isolated from saved stories.
+    await page.getByTestId('tab-settings').click();
+    await page.getByTestId('settings-advanced').click();
     await page.getByTestId('btn-trigger-offline-sse').click();
+    await expect(page.getByTestId('diagnostic-status')).toContainText('流式演示完成');
+    await expect(page.getByTestId('diagnostic-prose')).toContainText('「未完」的流式通道已经打通');
+    await expect(page.getByTestId('diagnostic-prose')).toContainText('不受既定结局束缚');
 
-    await expect(page.getByTestId('theater-status')).toContainText('流式演示完成', {
-      timeout: 10_000,
-    });
-    const turnText = await page.getByTestId('theater-turn').last().textContent();
-    expect(turnText).toContain('「未完」的流式通道已经打通');
-    expect(turnText).toContain('不受既定结局束缚');
-
-    // 4. Verify non-jumping scroll protection when conversation overflows and user scrolls up
-    const stage = page.getByTestId('theater-stage');
-    const demoBtn = page.getByTestId('btn-trigger-offline-sse');
-    for (let i = 0; i < 6; i += 1) {
-      const overflow = await stage.evaluate((el) => el.scrollHeight - el.clientHeight);
-      if (overflow > 80) break;
-      const beforeCount = await page.getByTestId('theater-turn').count();
-      await demoBtn.click();
-      await expect(page.getByTestId('theater-turn')).toHaveCount(beforeCount + 1);
-      await expect(demoBtn).toBeEnabled({ timeout: 10_000 });
-    }
-    const overflowBefore = await stage.evaluate((el) => el.scrollHeight - el.clientHeight);
-    expect(overflowBefore).toBeGreaterThan(80);
-
-    await stage.evaluate((el) => {
-      el.scrollTop = 0;
-      el.dispatchEvent(new Event('scroll'));
-    });
+    // Exercise follow/read-back through the same composer and transport used for real stories.
+    await page.getByTestId('settings-routes').click();
+    await page.getByTestId('route-add').click();
+    await page.getByTestId('input-endpoint-url').fill('https://local-test.invalid/v1');
+    await page.getByTestId('input-model-name').fill('test-sse');
+    await page.getByTestId('btn-save-route').click();
+    await expect(page.getByTestId('model-route-item')).toHaveCount(1);
+    await page.route('**/__dev_proxy*', route=>route.continue({
+      url:'http://127.0.0.1:4173/__dev_mock_sse?delayMs=55',method:'GET'
+    }));
+    await page.getByTestId('tab-theater').click();
+    await expect(page.getByTestId('btn-trigger-offline-sse')).toHaveCount(0);
+    const stage=page.getByTestId('theater-stage');
+    const turns=page.getByTestId('theater-turn');
+    await expect(turns).toHaveCount(0);
+    const act=async(text:string)=>{
+      const n=await turns.count();
+      await page.getByTestId('input-theater-action').fill(text);
+      await page.getByTestId('btn-send-action').click();
+      await expect(turns).toHaveCount(n+2);
+      await expect(page.getByTestId('btn-abort-stream')).toHaveCount(0);
+      await expect(turns.last()).toContainText('不受既定结局束缚');
+    };
+    await act('我轻轻打开那本书。\n'.repeat(40));
+    expect(await stage.evaluate(el=>el.scrollHeight-el.clientHeight)).toBeGreaterThan(80);
+    await stage.evaluate(el=>{el.scrollTop=0;el.dispatchEvent(new Event('scroll'));});
     await expect(page.getByTestId('theater-status')).toContainText('回看保护中');
-
-    const countBeforeProtectedStream = await page.getByTestId('theater-turn').count();
-    await demoBtn.click();
-    await expect(page.getByTestId('theater-turn')).toHaveCount(countBeforeProtectedStream + 1);
-    await expect(demoBtn).toBeEnabled({ timeout: 10_000 });
-    const scrollTopAfter = await stage.evaluate((el) => el.scrollTop);
-    expect(scrollTopAfter).toBe(0);
-
+    await act('翻向下一页。');
+    expect(await stage.evaluate(el=>el.scrollTop)).toBe(0);
+    await page.getByTestId('btn-to-bottom').click();
+    await expect.poll(()=>stage.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThan(2);
     expect(errors).toEqual([]);
   });
 });

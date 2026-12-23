@@ -1,0 +1,434 @@
+/* Slice 5C — Universal 3D Physical Fate Dice Stage
+ * Explicit hex/rgba tokens, WebView 91 & iOS 16.6+ compatible, GPU transform/opacity only.
+ */
+
+.ub-dice-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 62;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding:
+    calc(18px + env(safe-area-inset-top, 0px))
+    calc(16px + env(safe-area-inset-right, 0px))
+    calc(20px + env(safe-area-inset-bottom, 0px))
+    calc(16px + env(safe-area-inset-left, 0px));
+}
+
+.ub-dice-overlay.is-interactive {
+  background: var(--ub-dice-scrim, rgba(24, 20, 16, 0.36));
+  transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ub-dice-overlay.is-interactive.is-collapsing {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Auto-roll mode NEVER blocks theater controls or scrolling beneath */
+.ub-dice-overlay.is-auto {
+  pointer-events: none;
+  background: transparent;
+  align-items: flex-end;
+  padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+}
+
+.ub-dice-card {
+  position: relative;
+  width: min(100%, 420px);
+  border-radius: 20px;
+  background: var(--ub-dice-bg, var(--ub-bg-surface));
+  border: 1px solid var(--ub-dice-border, var(--ub-border-subtle));
+  box-shadow: var(--ub-shadow-hero);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transform: translate3d(0, 0, 0) scale(1);
+  opacity: 1;
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ub-dice-card.is-auto {
+  pointer-events: auto;
+  width: min(92vw, 336px);
+  border-radius: 18px;
+}
+
+.ub-dice-card.is-collapsing {
+  transform: translate3d(var(--ub-dice-collapse-x, 0px), var(--ub-dice-collapse-y, -200px), 0)
+    scale(0.32);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ub-dice-verdict-slot {
+  min-height: 76px;
+  padding: 18px 20px 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+}
+
+.ub-dice-card.is-auto .ub-dice-verdict-slot {
+  min-height: 64px;
+  padding: 14px 16px 4px;
+}
+
+.ub-dice-header-quiet {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+}
+
+.ub-dice-header-title {
+  font-family: var(--ub-font-serif);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--ub-text-primary);
+}
+
+.ub-dice-header-mat {
+  font-family: var(--ub-font-ui);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--ub-text-muted);
+}
+
+.ub-dice-verdict {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  animation: ub-dice-verdict-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes ub-dice-verdict-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.ub-dice-verdict-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ub-dice-tone-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ub-dice-glow);
+  flex: none;
+}
+
+.ub-dice-verdict-title {
+  font-family: var(--ub-font-serif);
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--ub-dice-glow-text);
+}
+
+.ub-dice-verdict-delta {
+  font-family: var(--ub-font-ui);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ub-text-secondary);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--ub-dice-glow-soft);
+}
+
+.ub-dice-wonder-tag {
+  font-family: var(--ub-font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--ub-seal-accent);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--ub-seal-soft);
+}
+
+.ub-dice-verdict-copy {
+  margin: 0;
+  font-family: var(--ub-font-serif);
+  font-size: 14px;
+  line-height: 1.55;
+  letter-spacing: 0.04em;
+  color: var(--ub-text-secondary);
+}
+
+.ub-dice-arena {
+  position: relative;
+  width: 100%;
+  height: 276px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  background: radial-gradient(
+    ellipse 74% 64% at 50% 56%,
+    rgba(38, 30, 20, 0.045),
+    rgba(38, 30, 20, 0) 74%
+  );
+}
+
+:root[data-theme='ink-night'] .ub-dice-arena {
+  background: radial-gradient(
+    ellipse 74% 64% at 50% 56%,
+    rgba(212, 176, 106, 0.065),
+    rgba(0, 0, 0, 0) 74%
+  );
+}
+
+.ub-dice-card.is-auto .ub-dice-arena {
+  height: 214px;
+  cursor: pointer;
+}
+
+.ub-dice-arena.is-charging {
+  cursor: grabbing;
+}
+
+.ub-dice-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ub-dice-flick-guide {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.ub-dice-flick-ring {
+  fill: none;
+  stroke: var(--ub-dice-glow);
+  stroke-width: 1.4;
+  opacity: 0.45;
+}
+
+.ub-dice-flick-line {
+  stroke: var(--ub-dice-glow);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-dasharray: 4 5;
+  opacity: 0.72;
+}
+
+.ub-dice-flick-dot {
+  fill: var(--ub-dice-glow);
+  opacity: 0.9;
+}
+
+/* 2D Geometric Seal Fallback */
+.ub-dice-2d-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+.ub-dice-2d-svg {
+  display: block;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ub-dice-2d-stage.is-rolling .ub-dice-2d-svg {
+  transform: translate3d(0, -6px, 0) scale(0.95);
+}
+
+.ub-dice-2d-stage.is-settled .ub-dice-2d-svg {
+  transform: translate3d(0, 0, 0) scale(1.02);
+}
+
+/* Footer actions */
+.ub-dice-actions {
+  padding: 4px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ub-dice-hint {
+  margin: 0;
+  text-align: center;
+  font-family: var(--ub-font-ui);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ub-text-muted);
+}
+
+.ub-dice-btn-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.ub-dice-btn-row .ub-btn {
+  min-height: 44px;
+  padding-inline: 18px;
+}
+
+.ub-dice-auto-foot {
+  display: flex;
+  justify-content: center;
+  padding: 2px 14px 12px;
+}
+
+.ub-dice-skip-btn {
+  appearance: none;
+  border: 1px solid var(--ub-border-subtle);
+  background: var(--ub-bg-subtle);
+  color: var(--ub-text-secondary);
+  font-family: var(--ub-font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: transform 0.09s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.ub-dice-skip-btn:active {
+  transform: scale(0.975);
+}
+
+/* Theater header prism trigger & settled badge pulse */
+.st-dice-trigger {
+  position: relative;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ub-border-subtle);
+  background: var(--ub-bg-surface);
+  color: var(--st-ink);
+  appearance: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-family: var(--ub-font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  flex: none;
+  transition:
+    transform 0.09s cubic-bezier(0.2, 0, 0, 1),
+    background 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.st-dice-trigger:active {
+  transform: scale(0.96);
+}
+
+.st-dice-trigger.has-queued {
+  border-color: var(--ub-seal-accent);
+  background: var(--ub-seal-soft);
+  color: var(--ub-seal-accent);
+}
+
+.st-dice-queued-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ub-seal-accent);
+  flex: none;
+}
+
+.st-mode.is-fate-landing {
+  animation: ub-fate-badge-land 0.42s cubic-bezier(0.34, 1.38, 0.64, 1);
+}
+
+@keyframes ub-fate-badge-land {
+  0% {
+    transform: scale(0.9);
+  }
+  55% {
+    transform: scale(1.07);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.st-fate-tone-pip {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+@media (max-width: 520px) {
+  .ub-dice-arena {
+    height: 244px;
+  }
+  .ub-dice-card.is-auto .ub-dice-arena {
+    height: 196px;
+  }
+  .ub-dice-verdict-title {
+    font-size: 19px;
+  }
+  .st-dice-trigger {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0 6px;
+  }
+}
+
+[data-stage-overlay] .ub-dice-overlay {
+  top: var(--st-view-top);
+  height: var(--st-view-height);
+  bottom: auto;
+}
+
+/* Reduced motion: zero transforms or looping animations */
+@media (prefers-reduced-motion: reduce) {
+  .ub-dice-overlay,
+  .ub-dice-card,
+  .ub-dice-verdict,
+  .ub-dice-2d-svg,
+  .st-mode.is-fate-landing {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+:root[data-reduced-motion='true'] .ub-dice-overlay,
+:root[data-reduced-motion='true'] .ub-dice-card,
+:root[data-reduced-motion='true'] .ub-dice-verdict,
+:root[data-reduced-motion='true'] .ub-dice-2d-svg,
+:root[data-reduced-motion='true'] .st-mode.is-fate-landing {
+  animation: none !important;
+  transition: none !important;
+}

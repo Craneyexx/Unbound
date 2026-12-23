@@ -99,6 +99,9 @@ const VALID_KINDS = new Set<MemoryFactKind>([
 const NEGATION_OR_HYPOTHETICAL_RE =
   /(?:没有|并未|未曾|拒绝|否认|怀疑|听说|据说|传言|传闻|仿佛|似乎|也许|或许|可能|假如|如果|若是|打算|准备|想要|差点|险些|假装|谎称)/;
 
+const NEGATED_TRANSFER_RE =
+  /(?:(?:并非|并不是)[^，,。！？；;\r\n]*?|从未|不曾|尚未|未能|没能|没|未|不)(?:真的|亲手|实际)*(?:把|拿着|从[^，,。！？；;\r\n]*手里接过|接过|收起|交给|还给|递给)/;
+
 export function createEmptyMemoryLedger(): SessionMemoryLedger {
   return { revision: 0, turns: {} };
 }
@@ -240,17 +243,78 @@ export function memorySlotKey(fact: Pick<BranchMemoryFact, 'kind' | 'subject'>):
   return `${fact.kind}:${fact.subject.trim()}`;
 }
 
-/**
- * Conservative local prose fact extractor:
- * Recognizes clear, affirmative narrator sentences outside speech quotes (possession,
- * transfer, agreements, knowledge, location) with exact verbatim evidence sentences.
- * Never invents facts from negation, hearsay, hypotheticals, or unclosed dialogue.
- */
+type LocalFact = Pick<BranchMemoryFact, 'kind' | 'subject' | 'value'>;
+const LOCAL_ACTION = /手里接过了?|还给了?|交给了?|递给了?|拿着|接过了?|收起了?|答应|(?:兑现|履行|违背|违反)了与|知道了?|得知了?|发现/;
+
+function entity(text: string): boolean {
+  if (/^【[^【】]+】$/.test(text)) return true;
+  return /^[\p{L}\p{N}·_ -]+$/u.test(text) && !/或|随后|接着|然后|转身|却又|又把/.test(text);
+}
+
+function actor(text: string): boolean {
+  if (!entity(text)) return false;
+  if (text.startsWith('【')) return true;
+  return !/(?:想|打算|将要|告诉|听到|相信|拒绝|不|没|未)$/.test(text);
+}
+
+// Match the verb before separating its operands. Repeated 把 or 从 in long
+// passages must not cause backtracking through every possible pair of names.
+// undefined means unrelated narration, null means the binding needs review.
+function localClauseFact(clause: string): LocalFact | null | undefined {
+  const action = LOCAL_ACTION.exec(clause);
+  if (!action) return;
+  const verb = action[0];
+  const left = clause.slice(0, action.index).trim();
+  const right = clause.slice(action.index + verb.length).trim();
+  if (LOCAL_ACTION.test(right)) return null;
+
+  if (verb.startsWith('手里')) {
+    const from = left.indexOf('从');
+    if (from < 1) return null;
+    const receiver = left.slice(0, from).trim();
+    const giver = left.slice(from + 1).trim();
+    if (!actor(receiver) || !actor(giver) || receiver === giver || !entity(right)) return null;
+    return { kind: 'possession', subject: right, value: receiver };
+  }
+  if (verb.includes('给')) {
+    const marker = left.indexOf('把');
+    if (marker < 1) return null;
+    const giver = left.slice(0, marker).trim();
+    const item = left.slice(marker + 1).trim();
+    if (!actor(giver) || !entity(item) || !actor(right) || giver === right) return null;
+    return { kind: 'possession', subject: item, value: right };
+  }
+  if (!actor(left) || !right) return null;
+  if (verb === '答应') {
+    // Require a boundary between the other party and the promise.
+    const boundary = right.search(/在|明早|明天|明日|今晚|今夜/);
+    if (boundary < 1) return null;
+    const other = right.slice(0, boundary).trim();
+    if (!actor(other) || left === other) return null;
+    return { kind: 'agreement', subject: left + '与' + other + '的约定', value: '已约定：' + right.slice(boundary) };
+  }
+  if (verb.endsWith('了与')) {
+    if (!right.endsWith('的约定')) return null;
+    const other = right.slice(0, -'的约定'.length).trim();
+    if (!actor(other) || left === other) return null;
+    return { kind: 'agreement', subject: left + '与' + other + '的约定',
+      value: /^(?:兑现|履行)/.test(verb) ? '已履行' : '已违背' };
+  }
+  if (/^(?:知道|得知|发现)/.test(verb)) {
+    const at = right.indexOf('在');
+    if (at < 1 || at === right.length - 1) return;
+    return { kind: 'knowledge', subject: left + '知情', value: right };
+  }
+  if (!entity(right)) return null;
+  return { kind: 'possession', subject: right, value: left };
+}
+
+/** Only bind complete clauses. Keep the original sentence as verbatim evidence. */
 export function extractLocalDeterministicFacts(
   prose: string,
   turnId: string,
   turnSequence: number,
-): { facts: BranchMemoryFact[]; hasAmbiguousContext: boolean } {
+): { facts: BranchMemoryFact[]; hasAmbiguousContext: boolean; unresolvedBinding?: boolean } {
   const visible = extractVisibleNarrativeProse(prose);
   if (!visible) return { facts: [], hasAmbiguousContext: false };
 
@@ -259,115 +323,78 @@ export function extractLocalDeterministicFacts(
     return { facts: [], hasAmbiguousContext: true };
   }
 
-  const sentences = outsideDialogue
-    .split(/(?<=[。！？\n])/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 4);
-
-  const facts: BranchMemoryFact[] = [];
-  const seenSlots = new Set<string>();
+  const slots = new Map<string, BranchMemoryFact | null>();
   let hasAmbiguousContext = hadQuotedDialogue;
+  let unresolvedBinding = false;
 
-  // Actor token: 1–6 CJK/alnum chars (or 【...】), excluding common punctuation/verbs
-  const ACTOR = '(?:【[^】]{1,16}】|我|[\\u4e00-\\u9fff]{1,5})';
-  const OBJ = '(?:【[^】]{1,16}】|[\\u4e00-\\u9fffA-Za-z0-9]{1,10})';
-
-  const rules: Array<{
-    re: RegExp;
-    build: (m: RegExpExecArray, sentence: string) => Omit<BranchMemoryFact, 'turnId' | 'turnSequence' | 'source'> | null;
-  }> = [
-    // X 从 Y 手里接过了 Z
-    {
-      re: new RegExp(`(${ACTOR})从(${ACTOR})手里接过了?(${OBJ})`),
-      build: (m, sentence) =>
-        m[1] === m[2]
-          ? null
-          : { kind: 'possession', subject: m[3], value: m[1], evidence: sentence },
-    },
-    // X 把 Z 还给/交给了 Y
-    {
-      re: new RegExp(`(${ACTOR})把(${OBJ})(?:还给|交给|递给)了?(${ACTOR})`),
-      build: (m, sentence) =>
-        m[1] === m[3]
-          ? null
-          : { kind: 'possession', subject: m[2], value: m[3], evidence: sentence },
-    },
-    // X 拿着 / 接过 / 收起了 Z
-    {
-      re: new RegExp(`(${ACTOR})(?:拿着|接过了?|收起了?)(${OBJ})`),
-      build: (m, sentence) => ({
-        kind: 'possession',
-        subject: m[2],
-        value: m[1],
-        evidence: sentence,
-      }),
-    },
-    // X 答应 Y 在...会面
-    {
-      re: new RegExp(`(${ACTOR})答应(${ACTOR})([^。！？]{2,24})`),
-      build: (m, sentence) =>
-        m[1] === m[2]
-          ? null
-          : {
-              kind: 'agreement',
-              subject: `${m[1]}与${m[2]}的约定`,
-              value: `已约定：${m[3].trim()}`,
-              evidence: sentence,
-            },
-    },
-    // X 兑现/履行/违背了与 Y 的约定
-    {
-      re: new RegExp(`(${ACTOR})(兑现|履行|违背|违反)了与(${ACTOR})([^。！？]{0,20})的约定`),
-      build: (m, sentence) => ({
-        kind: 'agreement',
-        subject: `${m[1]}与${m[3]}的约定`,
-        value: m[2] === '兑现' || m[2] === '履行' ? '已履行' : '已违背',
-        evidence: sentence,
-      }),
-    },
-    // X 知道了 ...
-    {
-      re: new RegExp(`(${ACTOR})(?:知道了?|得知了?|发现)(${OBJ}在[^。！？]{1,16})`),
-      build: (m, sentence) => ({
-        kind: 'knowledge',
-        subject: `${m[1]}知情`,
-        value: m[2].trim(),
-        evidence: sentence,
-      }),
-    },
-  ];
-
-  for (const sentence of sentences) {
-    // Must appear verbatim in visible prose
-    if (!visible.includes(sentence)) continue;
-    if (NEGATION_OR_HYPOTHETICAL_RE.test(sentence)) {
+  // Quoted dialogue was replaced by line breaks, so no sentence joins two
+  // separated fragments into invented evidence.
+  for (const text of outsideDialogue.split(/[\r\n]|(?<=[。！？!?])/)) {
+    const sentence = text.trim();
+    if (!sentence) continue;
+    if (NEGATION_OR_HYPOTHETICAL_RE.test(sentence) || NEGATED_TRANSFER_RE.test(sentence)) {
       hasAmbiguousContext = true;
       continue;
     }
 
-    for (const rule of rules) {
-      const m = rule.re.exec(sentence);
-      if (!m) continue;
-      const built = rule.build(m, sentence);
-      if (!built) continue;
-      const key = `${built.kind}:${built.subject}`;
-      if (seenSlots.has(key)) {
-        // Conflicting update for the same slot inside one sentence set -> mark ambiguous
-        hasAmbiguousContext = true;
+    for (const clause of sentence.split(/[，,；;。！？!?]/)) {
+      const built = localClauseFact(clause);
+      if (built === undefined) continue;
+      if (built === null) {
+        unresolvedBinding = true;
         continue;
       }
-      seenSlots.add(key);
-      facts.push({
-        ...built,
-        turnId,
-        turnSequence,
-        source: 'local-recovery',
-      });
-      break;
+      const key = memorySlotKey(built);
+      const previous = slots.get(key);
+      if (previous !== undefined) {
+        if (previous?.value !== built.value) {
+          // Two different owners in one turn cannot be projected as a single
+          // verified owner while the handover is still awaiting review.
+          slots.set(key, null);
+          unresolvedBinding = true;
+        }
+        continue;
+      }
+      slots.set(key, { ...built, evidence: sentence, turnId, turnSequence, source: 'local-recovery' });
     }
   }
 
-  return { facts, hasAmbiguousContext };
+  const facts = Array.from(slots.values()).filter((fact): fact is BranchMemoryFact => fact !== null);
+  return { facts, hasAmbiguousContext: hasAmbiguousContext || unresolvedBinding, unresolvedBinding };
+}
+
+// A quoted substring can be verbatim yet omit the negation immediately before
+// the action. Keep a separate affirmative occurrence of the same words valid.
+function hasAffirmativeOccurrence(prose: string, evidence: string, item?: string): boolean {
+  for (let at = prose.indexOf(evidence); at !== -1; at = prose.indexOf(evidence, at + 1)) {
+    let start = at;
+    while (start > 0 && !/[，,。！？!?；;：:\r\n]/.test(prose[start - 1])) start--;
+    let prefix = prose.slice(start, at).trimEnd();
+    if (item && prefix.endsWith(item)) prefix = prefix.slice(0, -item.length).trimEnd();
+    if (/(?:没有|并未|未曾|从未|不曾|并非|并不是|尚未|没能|未能|否认|拒绝|听说|据说|传闻|假如|如果)(?:真的|亲手|实际|把|将)*$/.test(prefix)) continue;
+    if (item && NEGATED_TRANSFER_RE.test(prefix + evidence)) continue;
+    return true;
+  }
+  return false;
+}
+
+// Reject only an explicit giver claimed as the holder of that very item.
+// Free-form descriptions, aliases and other kinds of fact remain untouched.
+function reversesTransfer(evidence: string, subject: string, value: string): boolean {
+  const clause = evidence.replace(/[。！!.]$/, '').trim();
+  if (/[，,；;。！？!?：:\r\n]|随后|接着|之后|却又|又把|收回|拿回/.test(clause)) return false;
+  const giving = value + '把' + subject;
+  if (clause.startsWith(giving)) {
+    const receiver = /^(?:还给|交给|递给)了?(.+)$/.exec(clause.slice(giving.length))?.[1];
+    return !!receiver && receiver !== value;
+  }
+  for (const verb of ['接过', '接过了']) {
+    const suffix = '从' + value + '手里' + verb + subject;
+    if (!clause.endsWith(suffix)) continue;
+    const receiver = clause.slice(0, -suffix.length);
+    return !!receiver && receiver !== value;
+  }
+  return false;
 }
 
 /**
@@ -435,11 +462,15 @@ export function validateModelMemoryPayload(options: {
         reason: `引文仅出现在人物对白引号内，不能直接入账为客观现状：「${evidence.slice(0, 28)}」`,
       };
     }
-    if (NEGATION_OR_HYPOTHETICAL_RE.test(evidence)) {
+    if (NEGATION_OR_HYPOTHETICAL_RE.test(evidence) ||
+        !hasAffirmativeOccurrence(outsideDialogue, evidence, kind === 'possession' ? subject : undefined)) {
       return {
         ok: false,
         reason: `引文含否定/传闻/假设措辞，不能直接记为既成事实：「${evidence.slice(0, 28)}」`,
       };
+    }
+    if (kind === 'possession' && reversesTransfer(evidence, subject, value)) {
+      return { ok: false, reason: '物品归属与引文中的交接方向相反，已保留原文待核对。' };
     }
 
     const slot = `${kind}:${subject}`;
@@ -591,7 +622,7 @@ export function evaluateTurnMemory(options: {
   }
 
   // Mixed turn (deterministic fact + dialogue/hearsay) -> stay pending while keeping verified partialFacts
-  if (local.facts.length > 0 && local.hasAmbiguousContext) {
+  if (local.unresolvedBinding || (local.facts.length > 0 && local.hasAmbiguousContext)) {
     return {
       visibleProse,
       record: {
@@ -599,9 +630,11 @@ export function evaluateTurnMemory(options: {
         turnSequence,
         status: 'pending',
         facts: [],
-        partialFacts: local.facts,
+        partialFacts: local.facts.length ? local.facts : undefined,
         recallClips,
-        failureReason: '本幕同时包含已核实事实与未核实传闻/对白，待确认补记。',
+        failureReason: local.unresolvedBinding
+          ? '原文中的人物、物品或行动关系尚需核对，待确认补记。'
+          : '本幕同时包含已核实事实与未核实传闻/对白，待确认补记。',
         updatedAt: now,
       },
     };

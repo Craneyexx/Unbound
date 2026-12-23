@@ -20,9 +20,12 @@ export function decideDraftChoiceEdit(
   draft: string,
   choice: string,
   appendConfirmed = false,
+  source: 'action' | 'quickReply' = 'action',
 ): DraftChoiceDecision {
-  const normalized = choice.trim();
-  if (!normalized || /[\r\n]/.test(normalized)) {
+  // AI choices are individual actions. Imported quick replies can contain
+  // several lines of dialogue or slash commands, retained as inert draft text.
+  const normalized = choice.trim().replace(/\r\n?/g, '\n');
+  if (!normalized || (source === 'action' && normalized.includes('\n'))) {
     return { kind: 'ignore' };
   }
 
@@ -31,7 +34,14 @@ export function decideDraftChoiceEdit(
   }
 
   const lines = draft.split(/\r?\n|\r/);
-  if (lines.some((line) => line.trim() === normalized)) {
+  const block = normalized
+    .split('\n')
+    .map((line) => line.trim())
+    .join('\n');
+  const alreadyIncluded = block.includes('\n')
+    ? ('\n' + lines.map((line) => line.trim()).join('\n') + '\n').includes('\n' + block + '\n')
+    : lines.some((line) => line.trim() === normalized);
+  if (alreadyIncluded) {
     return { kind: 'focus' };
   }
 
@@ -85,5 +95,5 @@ export function buildLocalActionSuggestions(params: {
   suggestions.push('留意现场容易被忽略的细微物件或动静');
   suggestions.push('顺势推进局势，采取一个出人意料的举动');
 
-  return Array.from(new Set(suggestions)).slice(0, 3);
+  return Array.from(new Set(suggestions));
 }

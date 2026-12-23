@@ -1,4 +1,9 @@
 $ErrorActionPreference = 'Stop'
+# npm can pass a PowerShell 7 module path to Windows PowerShell 5.1.
+# Load the matching inbox version in this process before starting the build.
+if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
+  Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1') -ErrorAction Stop
+}
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
 $jdkCandidates = @(

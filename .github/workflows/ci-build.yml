@@ -104,20 +104,31 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             build
-      - name: Package Unsigned IPA & Verify Info.plist
+      - name: Package Unsigned IPA & Verify Info.plist & Bridge Symbols
         run: |
           APP_PATH="ios/App/build/DerivedData/Build/Products/Release-iphoneos/App.app"
           test -d "$APP_PATH"
           echo "--- Inspecting built App.app Info.plist ---"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP_PATH/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP_PATH/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity:NSAllowsLocalNetworking" "$APP_PATH/Info.plist"
+
+          echo "--- Verifying UnboundBridgePlugin & exportCopy symbols in arm64 binary ---"
+          BIN_PATH="$APP_PATH/App"
+          test -f "$BIN_PATH"
+          strings "$BIN_PATH" | grep -q "UnboundBridgePlugin"
+          strings "$BIN_PATH" | grep -q "exportCopy"
+          echo "OK: UnboundBridgePlugin and exportCopy symbols present"
 
           mkdir -p artifacts/ios/Payload
           cp -R "$APP_PATH" artifacts/ios/Payload/Unbound.app
           (cd artifacts/ios && zip -qr Unbound-unsigned.ipa Payload)
           rm -rf artifacts/ios/Payload
+          IPA_BYTES=$(stat -f%z artifacts/ios/Unbound-unsigned.ipa)
+          echo "IPA_SIZE_BYTES=$IPA_BYTES" | tee artifacts/ios/IPA_SIZE_BYTES.txt
           shasum -a 256 artifacts/ios/Unbound-unsigned.ipa | tee artifacts/ios/SHA256SUMS.txt
           ls -lh artifacts/ios
       - uses: actions/upload-artifact@v4
@@ -146,9 +157,10 @@ jobs:
         run: |
           cat release-assets/android/SHA256SUMS.txt release-assets/ios/SHA256SUMS.txt > release-assets/SHA256SUMS.txt
           gh release create "$TAG_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
             release-assets/android/*.apk \
             release-assets/ios/*.ipa \
             release-assets/SHA256SUMS.txt \
             --title "未完 Unbound $TAG_NAME" \
-            --notes "双端离线原生包（Android API 29+ APK & iOS 16.6+ 未签名 arm64 IPA）。iOS 可通过 AltStore / SideStore 订阅源一键安装。" \
-            --latest || gh release upload "$TAG_NAME" release-assets/android/*.apk release-assets/ios/*.ipa release-assets/SHA256SUMS.txt --clobber
+            --notes "双端离线原生包（Android API 29+ APK & iOS 16.6+ 未签名 arm64 IPA）。\n- **Android**：\`Unbound-debug.apk\` 可直接安装在 Android 10+ 手机体验；\`Unbound-release-unsigned.apk\` 为未签名正式包，需自行签名后再安装。\n- **iOS**：\`Unbound-unsigned.ipa\` 可通过 AltStore / SideStore 订阅源或本地签名工具安装。" \
+            --latest || gh release upload "$TAG_NAME" --repo "$GITHUB_REPOSITORY" release-assets/android/*.apk release-assets/ios/*.ipa release-assets/SHA256SUMS.txt --clobber

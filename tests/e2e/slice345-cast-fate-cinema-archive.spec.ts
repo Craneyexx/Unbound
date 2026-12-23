@@ -63,6 +63,8 @@ test.describe('Unbound Slices 3/4/5: Cast Dossier, Inline Fate Dice, Zero-OOC Ci
 
     // 1. Add mock HTTPS route
     await page.getByTestId('tab-settings').click();
+    await page.getByTestId('settings-routes').click();
+    await page.getByTestId('route-add').click();
     await page.getByTestId('input-endpoint-url').fill('https://mock-slice345.local/v1');
     await page.getByTestId('input-model-name').fill('slice345-model');
     await page.getByTestId('btn-save-route').click();
@@ -73,8 +75,13 @@ test.describe('Unbound Slices 3/4/5: Cast Dossier, Inline Fate Dice, Zero-OOC Ci
     await page.getByTestId('btn-new-session').click();
     await page.getByTestId('btn-open-theater-drawer').click();
 
+    await page.getByTestId('drawer-tab-mode').click();
     await page.getByTestId('toggle-fate-dice').click();
+    await page.getByTestId('btn-sheet-back').click();
+    await page.getByTestId('drawer-tab-cast').click();
+    await page.getByTestId('btn-new-cast').click();
     await page.getByTestId('input-cast-name').fill('沈青崖');
+    await page.getByTestId('cast-tab-appearance').click();
     await page.getByTestId('input-cast-hair').fill('乌黑高马尾');
     await page.getByTestId('input-cast-outfit').fill('藏青粗布长衫');
     await page.getByTestId('btn-add-cast').click();
@@ -82,10 +89,13 @@ test.describe('Unbound Slices 3/4/5: Cast Dossier, Inline Fate Dice, Zero-OOC Ci
 
     // Generate Cast Portrait (定妆照) right inside Cast Dossier
     await page.getByTestId('btn-cast-portrait').click();
+    await page.getByTestId('btn-shoot').click();
     await expect(page.getByTestId('cast-portrait-img')).toBeVisible();
     expect(imagePrompts[0]).toContain('角色定妆照');
     expect(imagePrompts[0]).toContain('乌黑高马尾');
     expect(imagePrompts[0]).toContain('藏青粗布长衫');
+    await page.getByTestId('btn-adopt-portrait').click();
+    await expect(page.getByTestId('cinema-notice')).toContainText('已采用');
 
     await page.getByRole('button', { name: '关闭' }).click();
 
@@ -102,6 +112,8 @@ test.describe('Unbound Slices 3/4/5: Cast Dossier, Inline Fate Dice, Zero-OOC Ci
 
     // 4. Click per-turn "生图" -> verifies zero-OOC scene director shot renders inline beneath turn
     await page.getByTestId('btn-direct-shot').click();
+    await page.getByTestId('btn-shoot').click();
+    await expect(page.getByTestId('theater-drawer')).toBeHidden();
     await expect(page.getByTestId('turn-cinema-shot')).toBeVisible();
     expect(imagePrompts.length).toBe(2);
     expect(imagePrompts[1]).toContain('电影导演分镜');
@@ -109,6 +121,7 @@ test.describe('Unbound Slices 3/4/5: Cast Dossier, Inline Fate Dice, Zero-OOC Ci
 
     // 5. Go to Settings -> import YueJing open package (`yuejing.production.v1`) & verify conversion
     await page.getByTestId('tab-settings').click();
+    await page.getByTestId('settings-archive').click();
     const yjOpenPkg = JSON.stringify({
       format: 'yuejing.production.v1',
       world: {
@@ -126,6 +139,7 @@ test.describe('Unbound Slices 3/4/5: Cast Dossier, Inline Fate Dice, Zero-OOC Ci
 
     // Verify converted preset appears in Tavern Hub
     await page.getByTestId('tab-tavern').click();
+    await page.getByTestId('workshop-preset').click();
     await expect(page.locator('body')).toContainText('阅境导入预设');
 
     expect(errors).toEqual([]);

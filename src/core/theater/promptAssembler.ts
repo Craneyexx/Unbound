@@ -1,19 +1,15 @@
-import type { PromptChatMessage } from '@core/ai/client.js';
 import type { CanonHandoff } from '@core/books/bookStore.js';
 import type { TavernCharacterCard } from '@core/tavern/characterCard.js';
 import type { ChatTurnMessage } from '@core/tavern/chatJsonl.js';
-import { expandTavernMacros, type MacroContext } from '@core/tavern/macros.js';
-import type { TavernPreset } from '@core/tavern/preset.js';
+import type { MacroContext } from '@core/tavern/macros.js';
+import { DEFAULT_UNBOUND_PRESET, type TavernPreset } from '@core/tavern/preset.js';
 import {
-  applyRegexPipeline,
-  REGEX_PLACEMENT,
-  type TavernRegexScript,
-} from '@core/tavern/regexPipeline.js';
-import {
-  scanWorldBooks,
-  type ActivatedWorldBookEntry,
-  type TavernWorldBook,
-} from '@core/tavern/worldBook.js';
+  layoutTavernMessages,
+  usesChatHistory,
+  type TavernLayout,
+} from '@core/tavern/promptLayout.js';
+import type { TavernRegexScript } from '@core/tavern/regexPipeline.js';
+import type { TavernWorldBook } from '@core/tavern/worldBook.js';
 import {
   chunkCanonText,
   formatRecallPromptBlock,
@@ -27,13 +23,23 @@ import {
   type CastDossier,
   type StoryInteractionMode,
 } from './castDossier.js';
+import {
+  formatDataBankPromptBlock,
+  searchDataBankSnippets,
+  type DataBankDocument,
+  type DataBankSnippetHit,
+} from './dataBankAndRecap.js';
 import type { FateRollOutcome } from './fateDice.js';
+import { splitInlineThinkTags } from './frontendCardDetector.js';
+import { formatFocusedSpeakerPromptBlock } from './groupTheater.js';
 import {
   formatMemoryLedgerPromptBlock,
   INLINE_MEMORY_PROTOCOL_INSTRUCTION,
   projectBranchMemoryState,
   type SessionMemoryLedger,
 } from './memoryLedger.js';
+
+export type { WorldBookInjection } from '@core/tavern/promptLayout.js';
 
 export interface AssemblePromptInput {
   preset: TavernPreset;
@@ -42,12 +48,16 @@ export interface AssemblePromptInput {
   /** Pre-sliced spoiler-safe chunks strictly at or before `canon.chapterIndex`. */
   canonChunks?: CanonPassageChunk[];
   pureTavernMode?: boolean;
+  generationType?: string;
   enableCanonRecall?: boolean;
   enableMemoryLedger?: boolean;
   memoryLedger?: SessionMemoryLedger;
   interactionMode?: StoryInteractionMode;
   castDossiers?: CastDossier[];
+  activeSpeakerCastId?: string | null;
   fateOutcome?: FateRollOutcome | null;
+  dataBankDocs?: DataBankDocument[];
+  sessionId?: string;
   worldBooks: TavernWorldBook[];
   regexScripts: TavernRegexScript[];
   history: ChatTurnMessage[];
@@ -58,48 +68,63 @@ export interface AssemblePromptInput {
   globalVars: Record<string, string>;
 }
 
-export interface AssembledPromptResult {
-  messages: PromptChatMessage[];
-  activatedLore: ActivatedWorldBookEntry[];
+export interface AssembledPromptResult extends TavernLayout {
+  retrieval?: {
+    mode: 'semantic' | 'fallback';
+    model: string;
+    sent: boolean;
+    reason?: string;
+  };
   recallResult: DualHopRecallResult;
+  dataBankHits: DataBankSnippetHit[];
   memoryFactCount: number;
   localVars: Record<string, string>;
   globalVars: Record<string, string>;
 }
 
-function buildCharBlock(
-  card: TavernCharacterCard | null | undefined,
-  canon: CanonHandoff | null | undefined,
-): string {
-  const parts: string[] = [];
-
-  if (canon) {
-    parts.push(
-      `【原著锚点】\n作品：《${canon.bookTitle}》（${canon.author}）\n切入位置：${canon.chapterTitle}\n以下是截至当前已读水位的原著上下文，请严格遵守其世界观、人物设定与已发生事实，禁止剧透未读后续：\n${canon.excerpt}`,
+/** The book adapter slices the final chapter at the fixed position before
+ * chunking. An empty slice means no passage, never a licence to reuse an old
+ * (possibly unbounded) excerpt. Only verified openings can go to a second service. */
+export function canonCandidates(input: AssemblePromptInput, remote = false): CanonPassageChunk[] {
+  const canon = input.canon;
+  if (
+    !canon ||
+    input.pureTavernMode ||
+    input.enableCanonRecall === false ||
+    !Number.isInteger(canon.chapterIndex) ||
+    canon.chapterIndex < 0
+  )
+    return [];
+  if (input.canonChunks)
+    return input.canonChunks.filter(
+      (c) =>
+        Number.isInteger(c.chapterIndex) &&
+        c.chapterIndex >= 0 &&
+        c.chapterIndex <= canon.chapterIndex &&
+        c.text.trim(),
     );
-  }
-
-  if (card) {
-    if (card.systemPrompt.trim()) parts.push(card.systemPrompt.trim());
-    parts.push(`【角色名称】${card.name}`);
-    if (card.description.trim()) parts.push(`【角色描述】\n${card.description.trim()}`);
-    if (card.personality.trim()) parts.push(`【性格】\n${card.personality.trim()}`);
-    if (card.scenario.trim()) parts.push(`【场景设定】\n${card.scenario.trim()}`);
-    if (card.mesExample.trim()) parts.push(`【对话示例】\n${card.mesExample.trim()}`);
-  }
-
-  return parts.join('\n\n').trim();
+  const anchor = canon.readAnchor ?? canon.openingAnchor;
+  if (!canon.excerpt || (remote && anchor?.chapterIndex !== canon.chapterIndex)) return [];
+  return chunkCanonText(canon.excerpt, canon.chapterIndex, canon.chapterTitle);
 }
 
-export function assembleTheaterPrompt(input: AssemblePromptInput): AssembledPromptResult {
+export function assembleTheaterPrompt(
+  input: AssemblePromptInput,
+  semanticScores?: ReadonlyMap<string, number>,
+): AssembledPromptResult {
   const localVars = { ...input.localVars };
   const globalVars = { ...input.globalVars };
 
-  const lastMessage = input.history[input.history.length - 1]?.content ?? '';
-  const lastUserMessage =
-    [...input.history].reverse().find((m) => m.role === 'user')?.content ?? '';
-  const lastCharMessage =
-    [...input.history].reverse().find((m) => m.role === 'assistant')?.content ?? '';
+  // Imported assistant history may still contain inline thought blocks. Neither
+  // those nor a separate reasoning field belongs in scans or outgoing history.
+  const history = input.history.map((turn) =>
+    turn.role === 'assistant' && /<think>/i.test(turn.content)
+      ? { ...turn, content: splitInlineThinkTags(turn.content).content }
+      : turn,
+  );
+  const lastMessage = history[history.length - 1]?.content ?? '';
+  const lastUserMessage = [...history].reverse().find((m) => m.role === 'user')?.content ?? '';
+  const lastCharMessage = [...history].reverse().find((m) => m.role === 'assistant')?.content ?? '';
 
   const macroCtx: MacroContext = {
     charName: input.characterCard?.name || input.characterName,
@@ -113,21 +138,10 @@ export function assembleTheaterPrompt(input: AssemblePromptInput): AssembledProm
     globalVars,
   };
 
-  const expand = (raw: string): string => expandTavernMacros(raw, macroCtx);
-
-  const effectiveWorldBooks: TavernWorldBook[] = [...input.worldBooks];
-  if (input.characterCard?.embeddedWorldBook) {
-    effectiveWorldBooks.push(input.characterCard.embeddedWorldBook);
-  }
-
-  const effectiveRegex: TavernRegexScript[] = [
-    ...input.regexScripts,
-    ...(input.characterCard?.embeddedRegexScripts ?? []),
-  ];
-
   const activeCanon = input.pureTavernMode ? null : input.canon;
-  const allowCanonRecall = !input.pureTavernMode && input.enableCanonRecall !== false;
-  const allowMemoryLedger = !input.pureTavernMode && input.enableMemoryLedger !== false;
+  const enhanced = !input.pureTavernMode && usesChatHistory(input.preset, input.generationType);
+  const allowCanonRecall = enhanced && input.enableCanonRecall !== false;
+  const allowMemoryLedger = enhanced && input.enableMemoryLedger !== false;
 
   // Dual-hop spoiler-safe canon recall + branch reunion quotes (strictly isolated to current branch)
   let recallResult: DualHopRecallResult = {
@@ -137,19 +151,15 @@ export function assembleTheaterPrompt(input: AssemblePromptInput): AssembledProm
   };
   let recallBlock = '';
   if (allowCanonRecall) {
-    const chunks =
-      input.canonChunks && input.canonChunks.length > 0
-        ? input.canonChunks
-        : activeCanon?.excerpt
-          ? chunkCanonText(activeCanon.excerpt, activeCanon.chapterIndex, activeCanon.chapterTitle)
-          : [];
-    const queryText = [lastUserMessage, lastCharMessage.slice(-400)].filter(Boolean).join('\n');
+    const chunks = canonCandidates(input);
+    const queryText = [lastUserMessage, lastCharMessage].filter(Boolean).join('\n');
     const canonDualHop =
       activeCanon && chunks.length > 0
         ? runDualHopCanonRecall({
             chunks,
             maxChapterIndex: activeCanon.chapterIndex,
             queryText,
+            semanticScores,
           })
         : { canonHits: [], bridgeTerms: [] };
 
@@ -160,7 +170,7 @@ export function assembleTheaterPrompt(input: AssemblePromptInput): AssembledProm
       clips: projectedClips,
       recentCutoffSequence: Math.max(1, input.history.length - 8),
       actionText: lastUserMessage,
-      lastSceneTail: lastCharMessage.slice(-1600),
+      lastSceneTail: lastCharMessage,
     });
 
     recallResult = {
@@ -177,150 +187,98 @@ export function assembleTheaterPrompt(input: AssemblePromptInput): AssembledProm
   if (allowMemoryLedger) {
     const projected = projectBranchMemoryState(input.memoryLedger);
     memoryFactCount = projected.currentFacts.length;
-    const ledgerText = formatMemoryLedgerPromptBlock(input.memoryLedger, input.history);
+    const ledgerText = formatMemoryLedgerPromptBlock(input.memoryLedger, history);
     memoryBlock = [ledgerText, INLINE_MEMORY_PROTOCOL_INSTRUCTION].filter(Boolean).join('\n\n');
   }
 
   // Slice 3: Cast dossiers (appearance/outfit anti-OOC lock + relationships) & Inline Fate Dice
   const castBlock =
-    !input.pureTavernMode &&
+    enhanced &&
     ((input.castDossiers && input.castDossiers.length > 0) ||
       (input.interactionMode && input.interactionMode !== 'roleplay'))
       ? formatCastDossierPromptBlock(input.castDossiers, input.interactionMode ?? 'roleplay')
       : '';
-  const fateBlock =
-    !input.pureTavernMode && input.fateOutcome ? input.fateOutcome.promptGuidance : '';
+  const speakerBlock =
+    enhanced && input.activeSpeakerCastId
+      ? formatFocusedSpeakerPromptBlock(input.castDossiers, input.activeSpeakerCastId)
+      : '';
+  const fateBlock = enhanced && input.fateOutcome ? input.fateOutcome.promptGuidance : '';
 
-  const recentTexts = input.history.map((m) => m.content);
-  const activatedLore = scanWorldBooks(
-    effectiveWorldBooks,
-    recentTexts,
-    activeCanon?.excerpt ?? '',
-  );
-
-  const loreBefore = activatedLore
-    .filter((h) => h.entry.position === 'before_char' || h.entry.position === 'before_an')
-    .map((h) =>
-      applyRegexPipeline(expand(h.entry.content), effectiveRegex, {
-        placement: REGEX_PLACEMENT.WORLD_INFO,
-        mode: 'prompt',
-        expandMacros: expand,
-      }),
-    )
-    .filter(Boolean)
-    .join('\n\n');
-
-  const loreAfter = activatedLore
-    .filter((h) => h.entry.position === 'after_char' || h.entry.position === 'after_an')
-    .map((h) =>
-      applyRegexPipeline(expand(h.entry.content), effectiveRegex, {
-        placement: REGEX_PLACEMENT.WORLD_INFO,
-        mode: 'prompt',
-        expandMacros: expand,
-      }),
-    )
-    .filter(Boolean)
-    .join('\n\n');
-
-  const loreAtDepth = activatedLore.filter((h) => h.entry.position === 'at_depth');
-
-  // Prepare chat history messages with prompt-mode regex & depth injections
-  const totalHistory = input.history.length;
-  const historyMessages: PromptChatMessage[] = input.history.map((turn, idx) => {
-    const depth = totalHistory - 1 - idx;
-    const placement =
-      turn.role === 'user' ? REGEX_PLACEMENT.USER_INPUT : REGEX_PLACEMENT.AI_OUTPUT;
-    const content = applyRegexPipeline(expand(turn.content), effectiveRegex, {
-      placement,
-      mode: 'prompt',
-      depth,
-      expandMacros: expand,
-    });
-    return {
-      role: turn.role,
-      content,
-    };
-  });
-
-  // Inject `at_depth` world book entries into history from the end (depth 0 = end of history)
-  for (const hit of loreAtDepth) {
-    const text = applyRegexPipeline(expand(hit.entry.content), effectiveRegex, {
-      placement: REGEX_PLACEMENT.WORLD_INFO,
-      mode: 'prompt',
-      expandMacros: expand,
-    });
-    if (!text.trim()) continue;
-    const insertAt = Math.max(0, historyMessages.length - hit.entry.depth);
-    historyMessages.splice(insertAt, 0, { role: hit.entry.role, content: text });
-  }
-
-  const promptById = new Map(input.preset.prompts.map((p) => [p.identifier, p]));
-  const charBlock = expand(buildCharBlock(input.characterCard, activeCanon));
-  const personaBlock = input.persona?.trim() ? expand(`【用户身份】\n${input.persona.trim()}`) : '';
-
-  const messages: PromptChatMessage[] = [];
-  let emittedHistory = false;
-  let emittedSlice2Context = false;
-
-  const pushSlice2Context = () => {
-    if (emittedSlice2Context) return;
-    emittedSlice2Context = true;
-    if (recallBlock) messages.push({ role: 'system', content: recallBlock });
-    if (castBlock) messages.push({ role: 'system', content: castBlock });
-    if (memoryBlock) messages.push({ role: 'system', content: memoryBlock });
-    if (fateBlock) messages.push({ role: 'system', content: fateBlock });
-  };
-
-  for (const entry of input.preset.order) {
-    if (!entry.enabled) continue;
-    const prompt = promptById.get(entry.identifier);
-
-    switch (entry.identifier) {
-      case 'worldInfoBefore':
-        if (loreBefore) messages.push({ role: 'system', content: loreBefore });
-        break;
-      case 'worldInfoAfter':
-        if (loreAfter) messages.push({ role: 'system', content: loreAfter });
-        break;
-      case 'charDescription':
-        if (charBlock) messages.push({ role: 'system', content: charBlock });
-        break;
-      case 'personaDescription':
-        if (personaBlock) messages.push({ role: 'system', content: personaBlock });
-        break;
-      case 'chatHistory':
-        pushSlice2Context();
-        messages.push(...historyMessages);
-        emittedHistory = true;
-        break;
-      default: {
-        if (!prompt || prompt.enabled === false) break;
-        const expanded = expand(prompt.content).trim();
-        if (!expanded) break;
-        messages.push({ role: prompt.role, content: expanded });
-        break;
-      }
-    }
-  }
-
-  if (!emittedHistory) {
-    pushSlice2Context();
-    messages.push(...historyMessages);
-  }
-
-  if (input.characterCard?.postHistoryInstructions.trim()) {
-    messages.push({
-      role: 'system',
-      content: expand(input.characterCard.postHistoryInstructions.trim()),
-    });
-  }
+  const dataBankHits =
+    enhanced && input.dataBankDocs?.length
+      ? searchDataBankSnippets(
+          input.dataBankDocs,
+          lastUserMessage.trim() ? lastUserMessage : lastMessage,
+          input.sessionId,
+          undefined,
+          semanticScores,
+        )
+      : [];
 
   return {
-    messages,
-    activatedLore,
+    ...layoutTavernMessages({ ...input, history }, macroCtx, [
+      recallBlock,
+      formatDataBankPromptBlock(dataBankHits),
+      castBlock,
+      speakerBlock,
+      memoryBlock,
+      fateBlock,
+    ]),
     recallResult,
+    dataBankHits,
     memoryFactCount,
     localVars,
     globalVars,
   };
+}
+
+type PreviewOptions = Partial<
+  Pick<
+    AssemblePromptInput,
+    | 'preset'
+    | 'regexScripts'
+    | 'characterCard'
+    | 'userName'
+    | 'characterName'
+    | 'globalVars'
+    | 'localVars'
+    | 'persona'
+    | 'generationType'
+  >
+>;
+
+/** A local, side-effect free rehearsal. Each line is one message; the last line
+ * is the player's current action. No model, real session or store is touched. */
+export function previewWorldBookScan(
+  books: TavernWorldBook[],
+  lines: string[],
+  options: PreviewOptions = {},
+): TavernLayout {
+  const userName = options.userName ?? '你';
+  const characterName = options.characterCard?.name || options.characterName || '叙事者';
+  const history = lines.map((content, index): ChatTurnMessage => {
+    const role = (lines.length - index) % 2 === 1 ? 'user' : 'assistant';
+    return {
+      id: String(index),
+      role,
+      name: role === 'user' ? userName : characterName,
+      content,
+      swipes: [content],
+      swipeIndex: 0,
+      createdAt: index,
+    };
+  });
+  const { messages, activatedLore, evidence } = assembleTheaterPrompt({
+    ...options,
+    preset: options.preset ?? DEFAULT_UNBOUND_PRESET,
+    regexScripts: options.regexScripts ?? [],
+    worldBooks: books,
+    history,
+    pureTavernMode: true,
+    userName,
+    characterName,
+    globalVars: options.globalVars ?? {},
+    localVars: options.localVars ?? {},
+  });
+  return { messages, activatedLore, evidence };
 }
