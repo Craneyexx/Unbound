@@ -9,7 +9,10 @@
  */
 
 import type { ChatTurnMessage } from '@core/tavern/chatJsonl.js';
+import { cloneDivergenceProfile } from './canonTimeline.js';
 import { cloneCastListForFork } from './castDossier.js';
+import { sliceContinuityLedgerForFork } from './continuityLedger.js';
+import { sliceProgressionForFork } from './progressionEngine.js';
 import {
   memorySlotKey,
   projectBranchMemoryState,
@@ -76,6 +79,12 @@ export function forkSessionAtTurn(
       : source.title
     ).trim() || '未完剧场';
 
+  const clonedCast = cloneCastListForFork(source.castDossiers);
+  const slicedProg = sliceProgressionForFork(
+    { ...source, castDossiers: clonedCast },
+    safeIndex + 1,
+  );
+
   return {
     ...source,
     id: `session_${now}_${Math.random().toString(36).slice(2, 6)}`,
@@ -99,7 +108,13 @@ export function forkSessionAtTurn(
       : undefined,
     localVars: { ...source.localVars },
     memoryLedger: sliceMemoryLedgerForFork(source.memoryLedger, keptIds),
-    castDossiers: cloneCastListForFork(source.castDossiers),
+    continuityLedger: sliceContinuityLedgerForFork(source.continuityLedger, safeIndex + 1),
+    canonDivergence: cloneDivergenceProfile(source.canonDivergence),
+    castDossiers: slicedProg.castDossiers,
+    progression: slicedProg.progression,
+    protagonistProfile: source.protagonistProfile
+      ? JSON.parse(JSON.stringify(source.protagonistProfile))
+      : source.protagonistProfile,
     fateDiceConfig: source.fateDiceConfig ? { ...source.fateDiceConfig } : undefined,
     fateMomentum: source.fateMomentum ? { ...source.fateMomentum } : undefined,
     lastFateOutcome: null,
@@ -107,8 +122,15 @@ export function forkSessionAtTurn(
       ? {
           ...source.cinemaConfig,
           locations: source.cinemaConfig.locations?.map((item) => ({ ...item })),
+          worldVisualProfile: source.cinemaConfig.worldVisualProfile
+            ? { ...source.cinemaConfig.worldVisualProfile }
+            : undefined,
         }
       : undefined,
+    visualSheets: source.visualSheets
+      ? source.visualSheets.map((sheet) => ({ ...sheet, aliases: [...sheet.aliases] }))
+      : undefined,
+    worldVisualProfile: source.worldVisualProfile ? { ...source.worldVisualProfile } : undefined,
     createdAt: now,
     updatedAt: now,
   };

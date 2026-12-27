@@ -472,11 +472,11 @@ html[data-reduced-motion='true'] *::after {
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
-  padding: calc(12px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) 28px calc(16px + env(safe-area-inset-left, 0px));
+  padding: calc(18px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(52px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
 }
 
 .is-desktop-rail .ub-main {
-  padding: 28px 34px 44px;
+  padding: 28px 34px 48px;
 }
 
 .ub-mobile-slim-header + .ub-main {
@@ -508,13 +508,32 @@ html[data-reduced-motion='true'] *::after {
   gap: 18px;
 }
 
-/* ==================== Archival Cotton Paper Surfaces ==================== */
-.ub-card {
-  background: var(--ub-bg-surface);
+/* ==================== Stage 6A: YuePaper Directional Glaze Surfaces & Specular Rim ==================== */
+.ub-card,
+.ub-yue-paper {
+  position: relative;
+  background-color: var(--ub-bg-surface);
+  background-image: linear-gradient(
+    138deg,
+    var(--ub-paper-wash-start, rgba(255, 254, 250, 0.96)) 0%,
+    var(--ub-paper-wash-end, rgba(243, 236, 222, 0.24)) 100%
+  );
   border: 1px solid var(--ub-border-subtle);
   border-radius: var(--ub-radius-card);
   padding: 18px;
-  box-shadow: inset 0 1px 0 var(--ub-specular-top), var(--ub-shadow-card);
+  box-shadow:
+    inset 0 0.75px 0 var(--ub-specular-top),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    var(--ub-shadow-card);
+}
+
+.ub-yue-paper.is-selected {
+  border-color: var(--ub-accent-primary-rim, var(--ub-accent-primary));
+  background-image: linear-gradient(
+    138deg,
+    var(--ub-accent-primary-soft) 0%,
+    var(--ub-paper-wash-end, rgba(243, 236, 222, 0.12)) 100%
+  );
 }
 
 .ub-editorial-heading {
@@ -617,7 +636,12 @@ html[data-reduced-motion='true'] *::after {
   appearance: none;
   min-height: 40px;
   border: 1px solid var(--ub-border-strong);
-  background: var(--ub-bg-elevated);
+  background-color: var(--ub-bg-elevated);
+  background-image: linear-gradient(
+    160deg,
+    var(--ub-paper-wash-start, rgba(255, 255, 255, 0.96)) 0%,
+    var(--ub-paper-wash-end, rgba(243, 236, 222, 0.22)) 100%
+  );
   color: var(--ub-text-primary);
   border-radius: var(--ub-radius-control);
   padding: 8px 15px;
@@ -628,7 +652,9 @@ html[data-reduced-motion='true'] *::after {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  box-shadow: inset 0 1px 0 var(--ub-specular-top);
+  box-shadow:
+    inset 0 0.75px 0 var(--ub-specular-top),
+    0 1px 2px rgba(20, 26, 24, 0.05);
   transition: transform 90ms var(--ub-ease-press), background-color 140ms ease, opacity 120ms ease, border-color 140ms ease;
 }
 
@@ -644,10 +670,31 @@ html[data-reduced-motion='true'] *::after {
 }
 
 .ub-btn-primary {
-  background: var(--ub-accent-primary);
-  color: var(--ub-on-accent, #FCF9F2);
-  border-color: transparent;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), var(--ub-shadow-card);
+  background-color: var(--ub-accent-primary);
+  background-image: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0) 56%,
+    rgba(0, 0, 0, 0.10) 100%
+  );
+  color: var(--ub-on-accent, #FCFBF7);
+  border-color: var(--ub-accent-primary-rim, transparent);
+  box-shadow:
+    inset 0 0.75px 0 rgba(255, 255, 255, 0.34),
+    0 2px 8px rgba(18, 42, 34, 0.16),
+    var(--ub-shadow-card);
+}
+
+html[data-theme='ink-night'] .ub-btn-primary {
+  background-image: linear-gradient(
+    145deg,
+    rgba(255, 248, 224, 0.26) 0%,
+    rgba(255, 255, 255, 0) 60%,
+    rgba(0, 0, 0, 0.14) 100%
+  );
+  box-shadow:
+    inset 0 0.75px 0 rgba(255, 250, 232, 0.42),
+    0 4px 14px rgba(0, 0, 0, 0.36);
 }
 
 .ub-btn-subtle {
@@ -1013,11 +1060,36 @@ html[data-reduced-motion='true'] *::after {
 .ub-shelf-toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
+.ub-shelf-toolbar-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.ub-shelf-toolbar-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+@media (max-width: 640px) {
+  .ub-shelf-toolbar.has-format-filter .ub-search-box {
+    flex: 1 0 100%;
+  }
+  .ub-shelf-toolbar.has-format-filter .ub-shelf-toolbar-controls {
+    flex: 1 0 100%;
+  }
+}
+
 .ub-search-box {
-  flex: 1 1 auto;
+  flex: 1 1 150px;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -1025,9 +1097,16 @@ html[data-reduced-motion='true'] *::after {
   min-height: 42px;
   padding: 0 12px;
   border-radius: 12px;
-  background: var(--ub-bg-surface);
+  background-color: var(--ub-bg-surface);
+  background-image: linear-gradient(
+    155deg,
+    var(--ub-paper-wash-start, rgba(255, 254, 250, 0.96)) 0%,
+    var(--ub-paper-wash-end, rgba(243, 236, 222, 0.24)) 100%
+  );
   border: 1px solid var(--ub-border-subtle);
-  box-shadow: inset 0 1px 2px rgba(20, 16, 12, 0.03);
+  box-shadow:
+    inset 0 0.75px 0 var(--ub-specular-top),
+    inset 0 1px 2px rgba(20, 16, 12, 0.03);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
@@ -1427,9 +1506,44 @@ html[data-theme='ink-night'] .ub-cover-face {
 
 .ub-desk-more-corner {
   position: absolute;
-  top: -6px;
-  right: -6px;
+  top: -4px;
+  right: -4px;
   z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ub-desk-inspect-chip {
+  appearance: none;
+  border: 1px solid var(--ub-border-subtle);
+  background-color: var(--ub-bg-elevated);
+  background-image: linear-gradient(
+    150deg,
+    var(--ub-paper-wash-start, rgba(255, 254, 250, 0.96)) 0%,
+    var(--ub-paper-wash-end, rgba(243, 236, 222, 0.26)) 100%
+  );
+  color: var(--ub-text-secondary);
+  min-height: 28px;
+  padding: 2px 9px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow:
+    inset 0 0.75px 0 var(--ub-specular-top),
+    0 1px 3px rgba(24, 30, 26, 0.06);
+  transition: transform 90ms var(--ub-ease-press), border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.ub-desk-inspect-chip:active {
+  transform: scale(0.95);
+}
+
+.ub-desk-inspect-chip.is-active {
+  background: var(--ub-accent-primary-soft);
+  border-color: var(--ub-accent-primary-rim, var(--ub-accent-primary));
+  color: var(--ub-accent-primary);
 }
 
 .ub-desk-hit-area {
@@ -1454,7 +1568,7 @@ html[data-theme='ink-night'] .ub-cover-face {
 .ub-desk-info {
   flex: 1 1 auto;
   min-width: 0;
-  padding-right: 22px;
+  padding-right: 68px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -3667,11 +3781,21 @@ html[data-theme='ink-night'] .ub-cover-face {
 }
 
 .ub-sandbox-wrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   margin: 10px 0;
-  border-radius: var(--ub-radius-control);
-  border: 1px solid var(--ub-border-strong);
-  background: var(--ub-bg-canvas);
-  overflow: hidden;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.ub-sandbox-wrap > iframe {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .ub-sandbox-header {
@@ -3687,16 +3811,38 @@ html[data-theme='ink-night'] .ub-cover-face {
   border-bottom: 1px solid var(--ub-border-subtle);
 }
 
-/* ==================== Stage 5A Floating Mobile Dock with Sliding Pill ==================== */
+/* ==================== Stage 6A Floating Glass Dock, Jade/Gilt Pill & Top Feather Veil ==================== */
 .ub-tabbar.ub-tabbar-floating {
   position: relative;
-  z-index: 2;
+  z-index: 6;
   flex: 0 0 auto;
   display: flex;
   justify-content: center;
-  background: var(--ub-bg-canvas);
+  background-color: var(--ub-bg-canvas);
   border-top: none;
-  padding: 6px calc(14px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px));
+  padding: 8px calc(14px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px));
+}
+
+/* Stage 6C: Immersive single-session theater stage dismisses the mobile Dock completely (0 double-chin) */
+.ub-tabbar.ub-tabbar-floating.is-dock-hidden {
+  display: none;
+}
+
+/* Soft feather gradient veil rising smoothly above the floating dock so scrolling lists fade gently */
+.ub-tabbar.ub-tabbar-floating::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -32px;
+  height: 32px;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    var(--ub-canvas-fade-zero, rgba(243, 238, 227, 0)) 0%,
+    var(--ub-canvas-fade-mid, rgba(243, 238, 227, 0.72)) 66%,
+    var(--ub-canvas-fade-solid, rgba(243, 238, 227, 0.98)) 100%
+  );
 }
 
 .ub-dock-capsule {
@@ -3705,12 +3851,23 @@ html[data-theme='ink-night'] .ub-cover-face {
   max-width: 420px;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 3px;
-  padding: 4px;
+  gap: 4px;
+  padding: 5px;
   border-radius: 999px;
-  background: var(--ub-bg-elevated);
-  border: 1px solid var(--ub-border-subtle);
-  box-shadow: inset 0 1px 0 var(--ub-specular-top), var(--ub-shadow-hero);
+  background-color: var(--ub-dock-surface, var(--ub-bg-elevated));
+  background-image: linear-gradient(
+    135deg,
+    var(--ub-accent-primary-soft) 0%,
+    rgba(255, 255, 255, 0) 48%,
+    var(--ub-seal-soft) 100%
+  );
+  border: 1px solid var(--ub-dock-border, var(--ub-border-subtle));
+  box-shadow:
+    inset 0 0.75px 0 var(--ub-specular-top),
+    0 6px 20px rgba(24, 34, 30, 0.10),
+    var(--ub-shadow-card);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
 
 .ub-dock-pill {
@@ -3718,11 +3875,14 @@ html[data-theme='ink-night'] .ub-cover-face {
   top: 0;
   left: 0;
   border-radius: 999px;
-  background: var(--ub-accent-primary-soft);
-  border: 1px solid var(--ub-border-subtle);
+  background: var(--ub-dock-pill-bg, var(--ub-accent-primary-soft));
+  border: 0.85px solid var(--ub-dock-pill-rim, var(--ub-accent-primary-rim));
+  box-shadow:
+    inset 0 0.75px 0 var(--ub-specular-top),
+    var(--ub-dock-pill-shadow, 0 2px 10px rgba(31, 107, 87, 0.12));
   pointer-events: none;
   z-index: 0;
-  transition: transform 240ms var(--ub-ease-snap);
+  transition: transform 230ms var(--ub-ease-spring);
   will-change: transform;
 }
 
@@ -4170,6 +4330,1523 @@ html[data-theme='ink-night'] .ub-folio-switch[aria-checked='false'] .ub-folio-sw
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+}
+
+/* ==================== Stage 6A: YueSealBadge, CollapsibleHeader, Sanctuary 3D Viewport & Native Push ==================== */
+.ub-yue-seal {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--ub-seal-bg, var(--ub-accent-primary-soft));
+  color: var(--ub-seal-ink, var(--ub-accent-primary));
+  box-shadow: inset 0 0.75px 0 var(--ub-specular-top);
+  transition: background-color 180ms ease, color 180ms ease, transform 200ms var(--ub-ease-spring);
+}
+
+.ub-yue-seal-inner {
+  position: absolute;
+  border: 0.75px solid var(--ub-seal-frame, var(--ub-accent-primary-rim, var(--ub-border-strong)));
+  pointer-events: none;
+  transition: transform 240ms var(--ub-ease-spring), border-color 180ms ease;
+}
+
+.ub-yue-seal-glyph {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 220ms var(--ub-ease-spring);
+}
+
+.ub-yue-seal.is-selected {
+  background: var(--ub-seal-ink, var(--ub-accent-primary));
+  color: var(--ub-on-accent, #FCFBF7);
+  box-shadow:
+    inset 0 0.75px 0 rgba(255, 255, 255, 0.3),
+    0 3px 10px rgba(24, 34, 30, 0.14);
+}
+
+.ub-yue-seal.is-selected .ub-yue-seal-inner {
+  border-color: rgba(255, 255, 255, 0.52);
+  transform: rotate(-4deg);
+}
+
+.ub-yue-seal.is-selected .ub-yue-seal-glyph {
+  transform: scale(1.05);
+}
+
+/* Semantic archival glaze tones (light + ink-night pairs, zero color-mix) */
+.ub-yue-seal[data-tone='jade'] {
+  --ub-seal-bg: rgba(31, 107, 87, 0.12);
+  --ub-seal-ink: #1F6B57;
+  --ub-seal-frame: rgba(31, 107, 87, 0.30);
+}
+html[data-theme='ink-night'] .ub-yue-seal[data-tone='jade'] {
+  --ub-seal-bg: rgba(126, 209, 178, 0.17);
+  --ub-seal-ink: #7ED1B2;
+  --ub-seal-frame: rgba(126, 209, 178, 0.36);
+}
+
+.ub-yue-seal[data-tone='azure'] {
+  --ub-seal-bg: rgba(24, 91, 148, 0.12);
+  --ub-seal-ink: #185B94;
+  --ub-seal-frame: rgba(24, 91, 148, 0.30);
+}
+html[data-theme='ink-night'] .ub-yue-seal[data-tone='azure'] {
+  --ub-seal-bg: rgba(114, 194, 255, 0.17);
+  --ub-seal-ink: #72C2FF;
+  --ub-seal-frame: rgba(114, 194, 255, 0.36);
+}
+
+.ub-yue-seal[data-tone='gilt'] {
+  --ub-seal-bg: rgba(176, 122, 38, 0.13);
+  --ub-seal-ink: #9A681E;
+  --ub-seal-frame: rgba(176, 122, 38, 0.34);
+}
+html[data-theme='ink-night'] .ub-yue-seal[data-tone='gilt'] {
+  --ub-seal-bg: rgba(217, 169, 91, 0.19);
+  --ub-seal-ink: #D9A95B;
+  --ub-seal-frame: rgba(217, 169, 91, 0.42);
+}
+
+.ub-yue-seal[data-tone='cinnabar'],
+.ub-yue-seal[data-tone='seal'] {
+  --ub-seal-bg: var(--ub-seal-soft);
+  --ub-seal-ink: var(--ub-seal-accent);
+  --ub-seal-frame: rgba(189, 71, 56, 0.32);
+}
+html[data-theme='ink-night'] .ub-yue-seal[data-tone='cinnabar'],
+html[data-theme='ink-night'] .ub-yue-seal[data-tone='seal'] {
+  --ub-seal-frame: rgba(224, 107, 88, 0.40);
+}
+
+.ub-yue-seal[data-tone='ink'] {
+  --ub-seal-bg: rgba(66, 84, 98, 0.11);
+  --ub-seal-ink: #3E5363;
+  --ub-seal-frame: rgba(66, 84, 98, 0.28);
+}
+html[data-theme='ink-night'] .ub-yue-seal[data-tone='ink'] {
+  --ub-seal-bg: rgba(155, 174, 190, 0.16);
+  --ub-seal-ink: #B6C7D6;
+  --ub-seal-frame: rgba(155, 174, 190, 0.34);
+}
+
+/* Native Large-Title Scroll-Collapsing Top Bar */
+.ub-collapsible-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.ub-collapsible-sticky {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) calc(18px + env(safe-area-inset-right, 0px)) 10px calc(18px + env(safe-area-inset-left, 0px));
+  background-color: var(--ub-bg-canvas);
+  border-bottom: 0.5px solid var(--ub-border-subtle);
+  box-shadow: 0 4px 16px rgba(18, 28, 24, 0.07);
+  opacity: 0;
+  transform: translate3d(0, -10px, 0);
+  pointer-events: none;
+  transition: opacity 180ms var(--ub-ease-spring), transform 200ms var(--ub-ease-spring);
+  will-change: transform, opacity;
+}
+
+.ub-collapsible-sticky::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 12px;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    var(--ub-canvas-fade-mid, rgba(243, 238, 227, 0.5)) 0%,
+    var(--ub-canvas-fade-zero, rgba(243, 238, 227, 0)) 100%
+  );
+}
+
+.is-desktop-rail .ub-collapsible-sticky {
+  left: 232px;
+  padding-left: 34px;
+  padding-right: 34px;
+}
+
+.is-desktop-rail .ub-collapsible-wrap.is-mobile-only-sticky .ub-collapsible-sticky {
+  display: none;
+}
+
+.is-desktop-rail .ub-collapsible-wrap.is-mobile-only-sticky.is-collapsed .ub-collapsible-large {
+  opacity: 1;
+  transform: none;
+}
+
+.ub-collapsible-wrap.is-collapsed .ub-collapsible-sticky {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+.ub-collapsible-sticky-inner {
+  max-width: 1040px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 30px;
+}
+
+.ub-collapsible-sticky-title {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  margin: 0;
+  cursor: pointer;
+  font-family: var(--ub-font-serif, var(--ub-font-reading));
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ub-text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ub-collapsible-sticky-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ub-text-muted);
+}
+
+.ub-collapsible-large {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 2px 6px;
+  transition: opacity 180ms ease, transform 200ms var(--ub-ease-spring);
+}
+
+.ub-collapsible-wrap.is-collapsed .ub-collapsible-large {
+  opacity: 0.25;
+  transform: translate3d(0, -4px, 0);
+}
+
+.ub-collapsible-large-lead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ub-collapsible-title-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ub-collapsible-heading {
+  font-size: 28px;
+  line-height: 1.22;
+}
+
+.ub-collapsible-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ub-collapsible-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Native 60fps Composited Push-Page Transition (Settings Sub-pages & Secondary Panels) */
+@keyframes ub-push-in {
+  from {
+    opacity: 0.01;
+    transform: translate3d(18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ub-pop-back-in {
+  from {
+    opacity: 0.68;
+    transform: translate3d(-10px, 0, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.ub-push-enter {
+  animation: ub-push-in 200ms var(--ub-ease-spring);
+}
+
+.ub-pop-back-enter {
+  animation: ub-pop-back-in 190ms var(--ub-ease-spring);
+}
+
+/* Stage 6A Shared Sanctuary 3D Viewport & Tri-Realm Orb Showcase */
+.ub-sanctuary-viewport {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 14px;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.ub-sanctuary-viewport.is-capturing-drag {
+  touch-action: none;
+  cursor: grab;
+}
+
+.ub-sanctuary-viewport.is-capturing-drag:active {
+  cursor: grabbing;
+}
+
+.ub-sanctuary-canvas-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.ub-sanctuary-fallback {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ub-sanctuary-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ub-tri-sanctuary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px 15px 13px;
+}
+
+.ub-tri-sanctuary-card.is-compact {
+  gap: 10px;
+  padding: 13px 13px 12px;
+}
+
+.ub-tri-sanctuary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ub-tri-sanctuary-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.ub-tri-sanctuary-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ub-seal-accent);
+  box-shadow: 0 0 0 3px var(--ub-seal-soft);
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.ub-tri-sanctuary-title strong {
+  font-family: var(--ub-font-serif, var(--ub-font-reading));
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--ub-text-primary);
+}
+
+.ub-tri-sanctuary-title small {
+  font-size: 11.5px;
+  color: var(--ub-text-muted);
+}
+
+.ub-tri-mode-chip {
+  appearance: none;
+  border: 1px solid var(--ub-accent-primary-rim, var(--ub-border-strong));
+  background: var(--ub-accent-primary-soft);
+  color: var(--ub-accent-primary);
+  border-radius: 999px;
+  min-height: 30px;
+  padding: 3px 11px;
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: inset 0 0.75px 0 var(--ub-specular-top);
+  transition: transform 90ms var(--ub-ease-press), background-color 140ms ease;
+}
+
+.ub-tri-mode-chip:active {
+  transform: scale(0.96);
+}
+
+.ub-tri-sanctuary-stage {
+  height: 184px;
+  border-radius: 14px;
+  background: radial-gradient(
+    ellipse at 50% 24%,
+    rgba(255, 252, 244, 0.58) 0%,
+    rgba(224, 214, 194, 0.68) 65%,
+    rgba(206, 194, 172, 0.86) 100%
+  );
+  border: 1px solid var(--ub-border-subtle);
+  box-shadow:
+    inset 0 1px 0 var(--ub-specular-top),
+    inset 0 -10px 22px rgba(48, 38, 24, 0.06);
+}
+
+.ub-tri-sanctuary-card.is-compact .ub-tri-sanctuary-stage {
+  height: 156px;
+}
+
+.ub-tri-swipe-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translate3d(-50%, 0, 0);
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: rgba(34, 42, 38, 0.7);
+  background: rgba(252, 249, 242, 0.66);
+  border: 0.75px solid rgba(34, 42, 38, 0.08);
+  pointer-events: none;
+}
+
+html[data-theme='clear'] .ub-tri-swipe-hint {
+  color: rgba(24, 54, 82, 0.72);
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(24, 91, 148, 0.12);
+}
+
+html[data-theme='ink-night'] .ub-tri-swipe-hint {
+  color: rgba(235, 224, 200, 0.74);
+  background: rgba(16, 22, 30, 0.68);
+  border-color: rgba(217, 169, 91, 0.18);
+}
+
+html[data-theme='clear'] .ub-tri-sanctuary-stage {
+  background: radial-gradient(
+    ellipse at 50% 24%,
+    rgba(250, 253, 255, 0.65) 0%,
+    rgba(210, 226, 242, 0.68) 66%,
+    rgba(190, 212, 234, 0.86) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 var(--ub-specular-top),
+    inset 0 -10px 22px rgba(24, 56, 88, 0.06);
+}
+
+html[data-theme='ink-night'] .ub-tri-sanctuary-stage {
+  background: radial-gradient(
+    ellipse at 50% 24%,
+    rgba(42, 54, 70, 0.72) 0%,
+    rgba(16, 22, 30, 0.92) 70%,
+    rgba(9, 13, 18, 0.98) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 var(--ub-specular-top),
+    inset 0 -12px 26px rgba(0, 0, 0, 0.38);
+}
+
+.ub-tri-sanctuary-captions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ub-tri-caption-btn {
+  appearance: none;
+  border: 1px solid var(--ub-border-subtle);
+  background: var(--ub-bg-surface);
+  color: var(--ub-text-secondary);
+  border-radius: 12px;
+  padding: 7px 6px;
+  min-height: 46px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  box-shadow: inset 0 0.75px 0 var(--ub-specular-top);
+  transition: transform 90ms var(--ub-ease-press), border-color 160ms ease, background-color 160ms ease, color 160ms ease;
+}
+
+.ub-tri-caption-btn:active {
+  transform: scale(0.97);
+}
+
+.ub-tri-caption-btn strong {
+  font-family: var(--ub-font-serif, var(--ub-font-reading));
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ub-text-primary);
+}
+
+.ub-tri-caption-btn small {
+  font-size: 11px;
+  color: var(--ub-text-muted);
+}
+
+.ub-tri-caption-btn.is-selected {
+  background: var(--ub-accent-primary-soft);
+  border-color: var(--ub-accent-primary-rim, var(--ub-accent-primary));
+  box-shadow:
+    inset 0 0.75px 0 var(--ub-specular-top),
+    0 2px 10px rgba(24, 52, 42, 0.08);
+}
+
+.ub-tri-caption-btn.is-selected strong {
+  color: var(--ub-accent-primary);
+}
+
+/* 2.5D Luminous Mineral Orb Carousel Fallback (Lite Mode / Reduced Motion / No WebGL) */
+.ub-tri-orb-fallback {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 16px 26px;
+  touch-action: pan-y;
+}
+
+.ub-tri-orb-aura {
+  position: absolute;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--ub-accent-primary-soft) 0%, rgba(0, 0, 0, 0) 72%);
+  transform: translate3d(0, -6px, 0);
+  pointer-events: none;
+}
+
+.ub-tri-orb-plinth {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  bottom: 26px;
+  height: 15px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(196, 153, 75, 0.16) 0%,
+    rgba(196, 153, 75, 0.44) 50%,
+    rgba(196, 153, 75, 0.16) 100%
+  );
+  border: 0.75px solid rgba(196, 153, 75, 0.44);
+  box-shadow: 0 8px 20px rgba(24, 30, 28, 0.12);
+}
+
+.ub-tri-orb-row {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 340px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  align-items: center;
+  justify-items: center;
+  gap: 8px;
+}
+
+.ub-tri-orb-2d {
+  appearance: none;
+  border: none;
+  background: transparent;
+  position: relative;
+  width: 78px;
+  height: 78px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 220ms var(--ub-ease-spring), opacity 180ms ease;
+}
+
+.ub-tri-orb-2d.is-flank {
+  opacity: 0.86;
+  transform: translate3d(0, 4px, 0) scale(0.86);
+}
+
+.ub-tri-orb-2d.is-selected {
+  opacity: 1;
+  transform: translate3d(0, -10px, 0) scale(1.16);
+}
+
+.ub-tri-orb-ring {
+  position: absolute;
+  width: 72px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.4px solid rgba(206, 162, 82, 0.72);
+  transform: rotate(-16deg);
+  pointer-events: none;
+}
+
+.ub-tri-orb-2d.is-clear .ub-tri-orb-ring {
+  border-color: rgba(168, 198, 224, 0.85);
+}
+
+.ub-tri-orb-sphere {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  box-shadow:
+    inset -6px -8px 14px rgba(0, 0, 0, 0.22),
+    inset 6px 6px 12px rgba(255, 255, 255, 0.56),
+    0 8px 18px rgba(16, 24, 22, 0.22);
+}
+
+.ub-tri-orb-2d.is-paper .ub-tri-orb-sphere {
+  background: radial-gradient(circle at 32% 28%, #FFFDF8 0%, #EFE6D5 54%, #CFC3AC 100%);
+}
+
+.ub-tri-orb-2d.is-clear .ub-tri-orb-sphere {
+  background: radial-gradient(circle at 32% 28%, #D8EEFF 0%, #5496CC 52%, #185B94 100%);
+}
+
+.ub-tri-orb-2d.is-ink-night .ub-tri-orb-sphere {
+  background: radial-gradient(circle at 32% 28%, #47576C 0%, #1C2532 52%, #0B0F15 100%);
+  box-shadow:
+    inset -6px -8px 14px rgba(0, 0, 0, 0.52),
+    inset 5px 5px 10px rgba(217, 169, 91, 0.28),
+    0 8px 20px rgba(0, 0, 0, 0.44);
+}
+
+/* ==================== Stage 6B: 3D Warm-Lit Wooden Bookshelf Sanctuary, Inspect Card & 2.5D Fallback ==================== */
+
+/* Tactile beveled theme toggle button (replaces isolated dark dot in mobile bookshelf header) */
+.ub-shelf-theme-btn {
+  appearance: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid var(--ub-border-strong);
+  background-color: var(--ub-bg-elevated);
+  background-image: linear-gradient(
+    155deg,
+    var(--ub-paper-wash-start, rgba(255, 254, 250, 0.96)) 0%,
+    var(--ub-paper-wash-end, rgba(243, 236, 222, 0.28)) 100%
+  );
+  color: var(--ub-accent-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow:
+    inset 0 0.75px 0 var(--ub-specular-top),
+    0 2px 6px rgba(24, 34, 30, 0.08);
+  transition: transform 90ms var(--ub-ease-press), border-color 140ms ease, color 140ms ease;
+}
+
+.ub-shelf-theme-btn:active {
+  transform: scale(0.94);
+}
+
+.ub-shelf-theme-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ==================== Photorealistic Real-Wood Bookshelf & 3D Book Pull-Out Inspect ==================== */
+.ub-real-shelf-sanctuary {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 13px 13px 14px;
+  border-radius: 20px;
+}
+
+.ub-real-shelf-frame {
+  position: relative;
+  border-radius: 15px;
+  overflow: hidden;
+  border: 1px solid rgba(92, 62, 38, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 244, 224, 0.25),
+    0 10px 28px rgba(26, 18, 12, 0.18);
+}
+
+html[data-theme='clear'] .ub-real-shelf-frame {
+  border-color: rgba(154, 134, 108, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    0 8px 24px rgba(34, 42, 52, 0.10);
+}
+
+html[data-theme='ink-night'] .ub-real-shelf-frame {
+  border-color: rgba(217, 169, 91, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(217, 169, 91, 0.14),
+    0 14px 36px rgba(0, 0, 0, 0.54);
+}
+
+.ub-real-shelf-case {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  transition: filter 260ms var(--ub-ease-spring), transform 260ms var(--ub-ease-spring);
+}
+
+.ub-real-shelf-case.is-blurred-behind {
+  filter: blur(5px) brightness(0.68);
+  transform: scale(0.988);
+  pointer-events: none;
+}
+
+/* Top solid hardwood cornice trim */
+.ub-real-shelf-cornice {
+  position: relative;
+  z-index: 4;
+  height: 12px;
+  background-image:
+    linear-gradient(180deg, rgba(255, 244, 224, 0.24) 0%, rgba(255, 244, 224, 0.04) 24%, rgba(20, 12, 6, 0.36) 100%),
+    var(--ub-wood-tex);
+  background-size: 100% 100%, cover;
+  background-position: center;
+  box-shadow: 0 6px 16px rgba(10, 5, 2, 0.45);
+}
+
+html[data-theme='clear'] .ub-real-shelf-cornice {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.06) 28%, rgba(62, 48, 34, 0.22) 100%),
+    var(--ub-wood-tex);
+  box-shadow: 0 4px 12px rgba(48, 38, 28, 0.22);
+}
+
+.ub-real-shelf-bay {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 196px;
+  padding-top: 22px;
+}
+
+.ub-real-shelf-bay.is-single-tier {
+  min-height: 214px;
+  padding-top: 28px;
+}
+
+/* Recessed photographic wood back paneling */
+.ub-real-shelf-back {
+  position: absolute;
+  inset: 0;
+  background-image: var(--ub-wood-tex);
+  background-size: cover;
+  background-position: center;
+  filter: brightness(0.54) saturate(0.88);
+}
+
+html[data-theme='clear'] .ub-real-shelf-back {
+  filter: brightness(0.82) saturate(0.76);
+}
+
+html[data-theme='ink-night'] .ub-real-shelf-back {
+  filter: brightness(0.46) saturate(0.84);
+}
+
+/* Authentic architectural interior corner ambient occlusion (dark top underside & side jamb crevices) */
+.ub-real-shelf-ao {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(10, 5, 2, 0.62) 0%, rgba(10, 5, 2, 0.16) 22%, rgba(10, 5, 2, 0.02) 55%, rgba(10, 5, 2, 0.46) 100%),
+    linear-gradient(90deg, rgba(10, 5, 2, 0.56) 0%, rgba(10, 5, 2, 0) 9%, rgba(10, 5, 2, 0) 91%, rgba(10, 5, 2, 0.56) 100%);
+}
+
+html[data-theme='clear'] .ub-real-shelf-ao {
+  background:
+    linear-gradient(180deg, rgba(46, 36, 26, 0.34) 0%, rgba(46, 36, 26, 0.08) 22%, rgba(46, 36, 26, 0) 56%, rgba(46, 36, 26, 0.24) 100%),
+    linear-gradient(90deg, rgba(46, 36, 26, 0.28) 0%, rgba(46, 36, 26, 0) 8%, rgba(46, 36, 26, 0) 92%, rgba(46, 36, 26, 0.28) 100%);
+}
+
+/* Concealed warm gallery downlight cone washing softly across the wood & book tops */
+.ub-real-shelf-downlight {
+  position: absolute;
+  top: 0;
+  left: 6%;
+  right: 6%;
+  height: 78%;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 72% 84% at 50% 0%,
+    rgba(255, 232, 186, 0.28) 0%,
+    rgba(255, 218, 154, 0.10) 44%,
+    rgba(255, 210, 140, 0) 76%
+  );
+}
+
+html[data-theme='clear'] .ub-real-shelf-downlight {
+  background: radial-gradient(
+    ellipse 72% 80% at 50% 0%,
+    rgba(255, 252, 244, 0.34) 0%,
+    rgba(255, 248, 234, 0.12) 48%,
+    rgba(255, 248, 234, 0) 78%
+  );
+}
+
+html[data-theme='ink-night'] .ub-real-shelf-downlight {
+  background: radial-gradient(
+    ellipse 68% 82% at 50% 0%,
+    rgba(255, 214, 138, 0.24) 0%,
+    rgba(232, 178, 92, 0.08) 46%,
+    rgba(232, 178, 92, 0) 76%
+  );
+}
+
+/* Left & right solid wooden side jamb framing the bay */
+.ub-real-shelf-jamb {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  z-index: 3;
+  background-image:
+    linear-gradient(90deg, rgba(255, 242, 218, 0.16), rgba(14, 8, 4, 0.34)),
+    var(--ub-wood-tex);
+  background-size: 100% 100%, cover;
+  pointer-events: none;
+}
+.ub-real-shelf-jamb.is-left {
+  left: 0;
+  box-shadow: 3px 0 10px rgba(10, 5, 2, 0.42);
+}
+.ub-real-shelf-jamb.is-right {
+  right: 0;
+  background-image:
+    linear-gradient(270deg, rgba(255, 242, 218, 0.16), rgba(14, 8, 4, 0.34)),
+    var(--ub-wood-tex);
+  box-shadow: -3px 0 10px rgba(10, 5, 2, 0.42);
+}
+
+/* Books resting directly on the wooden ledge (adaptive density: large centered showcase for 1–2 books, multi-tier wall for 4+) */
+.ub-real-shelf-books {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: clamp(14px, 3vw, 28px);
+  padding: 0 clamp(22px, 4.5vw, 38px) 0;
+  margin-bottom: -10px; /* Sits physically onto the recessed perspective top plank */
+}
+
+.ub-real-shelf-bay.is-density-empty .ub-real-shelf-books,
+.ub-real-shelf-bay.is-density-solo .ub-real-shelf-books {
+  justify-content: center;
+}
+
+.ub-real-shelf-bay.is-density-pair .ub-real-shelf-books {
+  justify-content: center;
+  gap: clamp(26px, 7vw, 64px);
+}
+
+.ub-real-shelf-bay.is-density-trio .ub-real-shelf-books {
+  justify-content: space-evenly;
+  gap: clamp(14px, 3.6vw, 40px);
+}
+
+.ub-real-shelf-bay.is-density-solo {
+  min-height: 242px;
+  padding-top: 24px;
+}
+
+.ub-real-shelf-bay.is-density-pair {
+  min-height: 214px;
+  padding-top: 24px;
+}
+
+.ub-real-book-slot {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  flex: 0 0 auto;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ub-real-book-object {
+  position: relative;
+  display: inline-flex;
+  align-items: flex-end;
+  transform-origin: center bottom;
+  transition: transform 240ms var(--ub-ease-spring);
+}
+
+@media (hover: hover) {
+  .ub-real-book-slot:hover .ub-real-book-object {
+    transform: translate3d(0, -7px, 0) scale(1.025);
+  }
+}
+
+.ub-real-book-slot:active .ub-real-book-object {
+  transform: translate3d(0, -3px, 0) scale(0.985);
+}
+
+.ub-real-book-slot.is-drawn .ub-real-book-object {
+  opacity: 0.28;
+  transform: translate3d(0, -10px, 0) scale(0.94);
+}
+
+/* Multi-layer grounded shadows: directional rear cast shadow + tight jet-black bottom contact seam */
+.ub-real-book-shadow-rear {
+  position: absolute;
+  left: 8px;
+  right: -12px;
+  top: 6px;
+  bottom: 1px;
+  border-radius: 4px;
+  background: rgba(8, 4, 2, 0.56);
+  filter: blur(8px);
+  transform: skewX(-4deg);
+  pointer-events: none;
+}
+
+html[data-theme='clear'] .ub-real-book-shadow-rear {
+  background: rgba(34, 26, 18, 0.34);
+}
+
+.ub-real-book-shadow-contact {
+  position: absolute;
+  left: -3px;
+  right: -5px;
+  bottom: -3px;
+  height: 7px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 50%, rgba(8, 4, 2, 0.88) 0%, rgba(8, 4, 2, 0.42) 60%, rgba(8, 4, 2, 0) 100%);
+  pointer-events: none;
+}
+
+/* Physical Hardcover Assembly: Front Board + Stacked Cream Paper Fore-Edge */
+.ub-real-book-body {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  filter: drop-shadow(0 2px 3px rgba(8, 4, 2, 0.38));
+}
+
+.ub-real-book-cover-face {
+  position: relative;
+  border-radius: 3px 2px 2px 3px;
+  overflow: hidden;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset -1px 0 0 rgba(0, 0, 0, 0.24);
+}
+
+.ub-real-book-cover-face .ub-cover-shell {
+  display: block;
+  width: 86px;
+  height: 124px;
+  aspect-ratio: auto;
+  margin: 0;
+}
+
+.ub-real-book-cover-face .ub-cover-shadow,
+.ub-real-book-cover-face .ub-cover-pages-edge {
+  display: none;
+}
+
+.ub-real-book-cover-face .ub-cover-book,
+.ub-real-book-cover-face .ub-cover-face {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.ub-real-shelf-bay.is-density-solo .ub-real-book-cover-face .ub-cover-shell {
+  width: 138px;
+  height: 198px;
+}
+
+.ub-real-shelf-bay.is-density-pair .ub-real-book-cover-face .ub-cover-shell {
+  width: 116px;
+  height: 166px;
+}
+
+.ub-real-shelf-bay.is-density-trio .ub-real-book-cover-face .ub-cover-shell {
+  width: 94px;
+  height: 135px;
+}
+
+@media (min-width: 760px) {
+  .ub-real-shelf-bay {
+    min-height: 204px;
+  }
+  .ub-real-shelf-bay.is-single-tier {
+    min-height: 222px;
+  }
+  .ub-real-shelf-bay.is-density-solo {
+    min-height: 276px;
+    padding-top: 26px;
+  }
+  .ub-real-shelf-bay.is-density-pair {
+    min-height: 246px;
+    padding-top: 26px;
+  }
+  .ub-real-book-cover-face .ub-cover-shell {
+    width: 102px;
+    height: 146px;
+  }
+  .ub-real-shelf-bay.is-density-solo .ub-real-book-cover-face .ub-cover-shell {
+    width: 164px;
+    height: 236px;
+  }
+  .ub-real-shelf-bay.is-density-pair .ub-real-book-cover-face .ub-cover-shell {
+    width: 138px;
+    height: 198px;
+  }
+  .ub-real-shelf-bay.is-density-trio .ub-real-book-cover-face .ub-cover-shell {
+    width: 118px;
+    height: 170px;
+  }
+}
+
+/* Authentic left spine hinge groove & front-board crease highlight */
+.ub-real-book-groove {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 11px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(0, 0, 0, 0.28) 28%,
+    rgba(0, 0, 0, 0.08) 48%,
+    rgba(255, 255, 255, 0.22) 62%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+
+/* Overhead gallery soft specular sheen across the hardcover */
+.ub-real-book-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    148deg,
+    rgba(255, 248, 232, 0.16) 0%,
+    rgba(255, 248, 232, 0.02) 40%,
+    rgba(0, 0, 0, 0.14) 100%
+  );
+}
+
+/* Right-side visible stacked cream paper page edges */
+.ub-real-book-pages {
+  width: var(--ub-book-edge-w, 7px);
+  margin: 2px 0;
+  border-radius: 0 2px 2px 0;
+  background:
+    linear-gradient(180deg, rgba(16, 10, 4, 0.22) 0%, rgba(16, 10, 4, 0) 14%, rgba(16, 10, 4, 0) 86%, rgba(16, 10, 4, 0.26) 100%),
+    repeating-linear-gradient(
+      90deg,
+      #EDE4D2 0px,
+      #EDE4D2 1px,
+      #D6C8AE 1px,
+      #D6C8AE 2px
+    );
+  box-shadow:
+    inset 1.5px 0 2px rgba(34, 22, 12, 0.34),
+    1px 0 0 rgba(22, 14, 8, 0.44);
+  flex-shrink: 0;
+}
+
+/* Restrained empty-shelf fine-press folio (shown ONLY when library has 0 books) */
+.ub-real-shelf-empty-folio {
+  appearance: none;
+  width: 112px;
+  height: 152px;
+  border-radius: 4px 6px 6px 4px;
+  border: 1px dashed rgba(242, 220, 174, 0.56);
+  background: rgba(24, 18, 13, 0.28);
+  color: #FBF4E6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px;
+  cursor: pointer;
+  margin-bottom: 10px;
+  transition: transform 160ms var(--ub-ease-spring), border-color 160ms ease, background-color 160ms ease;
+}
+
+html[data-theme='clear'] .ub-real-shelf-empty-folio {
+  background: rgba(255, 252, 245, 0.36);
+  border-color: rgba(74, 58, 42, 0.42);
+  color: #2D251E;
+}
+
+.ub-real-shelf-empty-folio:active {
+  transform: scale(0.96);
+}
+
+.ub-real-shelf-empty-plus {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1.4px solid currentColor;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.ub-real-shelf-empty-folio strong {
+  font-family: var(--ub-font-serif, var(--ub-font-reading));
+  font-size: 12.5px;
+  font-weight: 650;
+  text-align: center;
+}
+
+.ub-real-shelf-empty-folio small {
+  font-size: 10px;
+  opacity: 0.78;
+}
+
+/* Solid Photographic Hardwood Plank (Top Perspective Ledge + Thick Front Bullnose Face + Underside Drop Shadow) */
+.ub-real-shelf-plank {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.ub-real-shelf-plank-top {
+  height: 20px;
+  background-image:
+    linear-gradient(180deg, rgba(12, 6, 2, 0.42) 0%, rgba(255, 236, 200, 0.08) 58%, rgba(255, 242, 212, 0.22) 100%),
+    var(--ub-wood-tex);
+  background-size: 100% 100%, cover;
+  background-position: center 40%;
+}
+
+html[data-theme='clear'] .ub-real-shelf-plank-top {
+  background-image:
+    linear-gradient(180deg, rgba(56, 44, 30, 0.22) 0%, rgba(255, 255, 255, 0.14) 64%, rgba(255, 255, 255, 0.34) 100%),
+    var(--ub-wood-tex);
+}
+
+.ub-real-shelf-plank-front {
+  position: relative;
+  height: 18px;
+  background-image:
+    linear-gradient(180deg, rgba(255, 242, 214, 0.24) 0%, rgba(255, 242, 214, 0.02) 16%, rgba(16, 9, 4, 0.18) 76%, rgba(12, 6, 2, 0.46) 100%),
+    var(--ub-wood-tex);
+  background-size: 100% 100%, cover;
+  background-position: center 72%;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 226, 0.42),
+    inset 0 -1px 0 rgba(14, 8, 4, 0.42);
+}
+
+html[data-theme='clear'] .ub-real-shelf-plank-front {
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0.04) 20%, rgba(74, 58, 42, 0.14) 80%, rgba(56, 44, 30, 0.28) 100%),
+    var(--ub-wood-tex);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    inset 0 -1px 0 rgba(74, 58, 42, 0.24);
+}
+
+.ub-real-shelf-plank-catchlight {
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(255, 244, 216, 0) 0%, rgba(255, 244, 216, 0.56) 50%, rgba(255, 244, 216, 0) 100%);
+}
+
+.ub-real-shelf-plank-drop {
+  height: 0;
+  box-shadow: 0 8px 18px 4px rgba(10, 5, 2, 0.48);
+}
+
+/* Cinematic Single-Book 3D Pull-Out Overlay over Blurred Real-Wood Shelf */
+@keyframes ub-inspect-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.ub-real-inspect-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: ub-inspect-overlay-in 220ms var(--ub-ease-spring);
+}
+
+.ub-real-inspect-backdrop {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 76% 74% at 50% 44%,
+    rgba(28, 22, 17, 0.32) 0%,
+    rgba(12, 9, 7, 0.68) 100%
+  );
+  cursor: pointer;
+}
+
+html[data-theme='clear'] .ub-real-inspect-backdrop {
+  background: radial-gradient(
+    ellipse 76% 74% at 50% 44%,
+    rgba(244, 240, 234, 0.36) 0%,
+    rgba(38, 34, 30, 0.46) 100%
+  );
+}
+
+.ub-real-inspect-stage {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  min-height: 256px;
+}
+
+.ub-real-inspect-viewport {
+  width: 100%;
+  height: 100%;
+  min-height: 256px;
+}
+
+/* CSS 3D Single-Book Pull-Out & Cover-Unfold Fallback (Lite / Reduced Motion / No WebGL) */
+.ub-inspect-25d-stage {
+  width: 100%;
+  height: 100%;
+  min-height: 256px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 960px;
+  touch-action: pan-y;
+  cursor: grab;
+}
+
+.ub-inspect-25d-rig {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 280ms var(--ub-ease-spring);
+  filter: drop-shadow(0 18px 28px rgba(8, 5, 2, 0.54));
+}
+
+.ub-inspect-25d-pages {
+  position: absolute;
+  inset: 4px 2px 4px 4px;
+  border-radius: 2px 5px 5px 2px;
+  background: linear-gradient(90deg, #E5DAC4 0%, #FAF5EA 14%, #F3EAD8 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  color: #2B231D;
+  font-family: var(--ub-font-serif, var(--ub-font-reading));
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: inset 6px 0 12px rgba(48, 34, 20, 0.16);
+}
+
+.ub-inspect-25d-cover {
+  position: relative;
+  transform-origin: left center;
+  transition: transform 320ms var(--ub-ease-spring);
+}
+
+.ub-inspect-25d-stage.is-unfolding .ub-inspect-25d-cover {
+  transform: rotateY(-136deg);
+}
+
+.ub-shelf3d-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 3px;
+}
+
+.ub-shelf3d-title-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.ub-shelf3d-lamp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #D9A95B;
+  box-shadow: 0 0 0 3px rgba(217, 169, 91, 0.22);
+  align-self: center;
+  flex-shrink: 0;
+}
+
+html[data-theme='clear'] .ub-shelf3d-lamp-dot {
+  background: #185B94;
+  box-shadow: 0 0 0 3px rgba(24, 91, 148, 0.16);
+}
+
+.ub-shelf3d-wood-label {
+  font-family: var(--ub-font-serif, var(--ub-font-reading));
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--ub-text-primary);
+  white-space: nowrap;
+}
+
+.ub-shelf3d-hint {
+  font-size: 11.5px;
+  color: var(--ub-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ub-shelf3d-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ub-shelf3d-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--ub-bg-subtle);
+  border: 1px solid var(--ub-border-subtle);
+}
+
+.ub-shelf3d-pager-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ub-text-primary);
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ub-shelf3d-pager-btn:disabled {
+  opacity: 0.34;
+  cursor: not-allowed;
+}
+
+.ub-shelf3d-pager-num {
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--ub-text-secondary);
+}
+
+.ub-shelf3d-return-btn {
+  appearance: none;
+  border: 1px solid var(--ub-accent-primary-rim, var(--ub-border-strong));
+  background: var(--ub-accent-primary-soft);
+  color: var(--ub-accent-primary);
+  min-height: 30px;
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: inset 0 0.75px 0 var(--ub-specular-top);
+  transition: transform 90ms var(--ub-ease-press);
+}
+
+.ub-shelf3d-return-btn:active {
+  transform: scale(0.95);
+}
+
+.ub-shelf3d-drag-badge {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(16, 14, 12, 0.62);
+  border: 0.75px solid rgba(255, 240, 212, 0.24);
+  color: rgba(252, 246, 236, 0.92);
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: 0.03em;
+  pointer-events: none;
+}
+
+/* 3D Drawn-Out Book Floating Inspection Card */
+@keyframes ub-inspect-card-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.ub-shelf3d-inspect-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  background-color: var(--ub-bg-elevated);
+  background-image: linear-gradient(
+    142deg,
+    var(--ub-paper-wash-start, rgba(255, 254, 250, 0.96)) 0%,
+    var(--ub-paper-wash-end, rgba(243, 236, 222, 0.24)) 100%
+  );
+  border: 1px solid var(--ub-accent-primary-rim, var(--ub-border-strong));
+  box-shadow:
+    inset 0 0.75px 0 var(--ub-specular-top),
+    0 4px 16px rgba(20, 26, 22, 0.09);
+  animation: ub-inspect-card-rise 190ms var(--ub-ease-spring);
+}
+
+.ub-shelf3d-inspect-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ub-shelf3d-inspect-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ub-shelf3d-inspect-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ub-shelf3d-inspect-title {
+  margin: 0;
+  font-family: var(--ub-font-serif, var(--ub-font-reading));
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ub-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ub-shelf3d-inspect-format {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ub-accent-primary);
+  background: var(--ub-accent-primary-soft);
+  padding: 2px 7px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.ub-shelf3d-inspect-meta {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ub-text-secondary);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ub-shelf3d-inspect-track {
+  max-width: 220px;
+  margin-top: 3px;
+}
+
+.ub-shelf3d-inspect-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ub-shelf3d-open-btn {
+  min-height: 38px;
+  padding: 6px 16px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.ub-shelf3d-sec-btn {
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
 }
 
 /* WKWebView focus must not zoom the visual viewport, including landscape phones. */

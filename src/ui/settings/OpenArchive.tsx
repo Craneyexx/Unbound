@@ -11,6 +11,7 @@ import type { SettingsViewProps } from './SettingsView.js';
 
 // Keep the ZIP codec off the initial reading and theater paths.
 const tools = () => import('@core/archive/openArchive.js');
+const syncTools = () => import('@core/sync/index.js');
 type Archive = Extract<ParsedOpenImport, {kind: 'unbound-archive'}>;
 
 function validGalleryPath(path: string) {
@@ -35,7 +36,7 @@ export function verifyArchive({ archive, attachments }: Archive) {
     (archive.dataBankDocuments ?? []).every(doc => !doc.unavailable && typeof doc.content === 'string');
 }
 
-export function OpenArchive({ runtime, workspace, cinemaStore, dataBankStore, onWorkspaceReload }: SettingsViewProps) {
+export function OpenArchive({ runtime, workspace, cinemaStore, dataBankStore, onWorkspaceReload, onProfilesChanged, onBooksReload }: SettingsViewProps) {
   const {presetId, overrides} = useTheme();
   const [notice, report] = useState('');
   const [busy, setBusy] = useState(false);
@@ -177,12 +178,59 @@ export function OpenArchive({ runtime, workspace, cinemaStore, dataBankStore, on
     }
   }
   const failure = '未能完成写入或刷新，部分数据可能已保存。请先检查本机空间和工坊记录，再决定是否重试。';
+  function exportBundle(includeLargeAssets: boolean) {
+    return run(async () => {
+      if (!runtime.syncTracker) {
+        warn('当前运行环境未启用同步追踪内核，请重启应用后重试。');
+        return;
+      }
+      const sync = await syncTools();
+      const engine = new sync.SyncEngine(runtime.syncTracker, runtime.files);
+      const { bytes, report } = await sync.exportUnboundBundle(engine, { includeLargeAssets });
+      const file = new Blob([new Uint8Array(bytes)], { type: 'application/octet-stream' });
+      const state = await exportFile(file, `unbound-backup-${Date.now()}.unbound`);
+      return (
+        `${state} 已打包 ${report.pushedRecords} 条记录、${report.blobsUploaded} 个去重资源` +
+        (report.strippedCredentialCount ? `（已剥离 ${report.strippedCredentialCount} 项敏感字段）。` : '（零 API Key）。')
+      );
+    }, '全量 .unbound 备份包导出未完成。请确认本机存储与空间可用。');
+  }
+
   function load(file: File) {
     return run(async () => {
+      const rawBytes = new Uint8Array(await file.arrayBuffer());
+      const sync = await syncTools();
+      if (file.name.toLowerCase().endsWith('.unbound') || sync.isUnboundBundleBytes(rawBytes)) {
+        if (!runtime.syncTracker) {
+          warn('当前运行环境未启用同步追踪内核，无法合并 .unbound 备份包。');
+          return;
+        }
+        const engine = new sync.SyncEngine(runtime.syncTracker, runtime.files);
+        let report;
+        try {
+          report = await sync.importUnboundBundle(engine, rawBytes);
+        } catch (err) {
+          warn(err instanceof Error ? `导入 .unbound 备份包失败：${err.message}` : '未能校验并合并 .unbound 备份包，本机资料未改动。');
+          return;
+        }
+        await Promise.all([
+          onWorkspaceReload(),
+          onProfilesChanged(),
+          onBooksReload ? onBooksReload() : Promise.resolve(),
+        ]);
+        const forkNote = report.forkedConflicts.length
+          ? `检测到 ${report.forkedConflicts.length} 处剧场并发分叉，已自动存为独立分支保留双方正文。`
+          : '';
+        return (
+          `已合并 .unbound 同步包：拉取 ${report.pulledRecords} 条记录、删除 ${report.deletedRecords} 条、` +
+          `补齐 ${report.blobsDownloaded} 个资源。${forkNote}`
+        );
+      }
+
       const codec = await tools();
       let parsed: ParsedOpenImport;
       try {
-        parsed = codec.parseOpenArchiveBytes(new Uint8Array(await file.arrayBuffer()));
+        parsed = codec.parseOpenArchiveBytes(rawBytes);
         if (parsed.kind === 'unbound-archive' && !verifyArchive(parsed)) throw Error();
       } catch {
         warn('未能读取安全、完整的开放包。请核对 JSON 格式、ZIP 清单与图片路径。本机资料未改动。');
@@ -212,6 +260,16 @@ export function OpenArchive({ runtime, workspace, cinemaStore, dataBankStore, on
     <div className="pref-note pref-private"><Ink name="lock" size={21}/><span>
       归档包含全部故事、角色卡、工坊资料与参考文档。分享前请检查隐私。模型路线、密钥、原书和阅读进度不打包。
     </span></div>
+    <section className="pref-card pref-stack" data-testid="unbound-bundle-section">
+      <h3>全量离线同步包（.unbound）</h3>
+      <p className="ub-muted">覆盖全部书库、阅读进度、书签、自定义字体、剧场存档、酒馆工坊、插件、画廊、定妆照与非敏感模型路线。采用 SHA-256 内容寻址去重，导入时遇剧场并发冲突自动分叉保留双方正文，绝不含 API Key。</p>
+      <div className="pref-exports">
+        <button className="ub-btn ub-btn-primary" data-testid="btn-export-unbound-bundle" disabled={busy}
+          onClick={() => exportBundle(true)}>导出全量 .unbound</button>
+        <button className="ub-btn" data-testid="btn-export-unbound-lite" disabled={busy}
+          onClick={() => exportBundle(false)}>仅元数据与封面</button>
+      </div>
+    </section>
     <div className="pref-exports">
       <section className="pref-stack">
         <h3>开放归档</h3>
@@ -230,11 +288,11 @@ export function OpenArchive({ runtime, workspace, cinemaStore, dataBankStore, on
     </div>
     <section className="pref-card pref-stack">
       <h3>从文件导入</h3>
-      <p className="ub-muted">支持未完 JSON、ZIP 和阅境开放包。遇到相同编号会先确认，参考资料有差异时另存。不会自动切换主题。</p>
+      <p className="ub-muted">支持 .unbound 同步包、未完 JSON、ZIP 和阅境开放包。旧版归档遇同编号会先确认，.unbound 包会自动合并并在剧场分叉时保留双方正文。</p>
       <button className="ub-btn" data-testid="choose-archive" disabled={busy} onClick={() => picker.current?.click()}>
         <Ink name="import"/>导入归档 / 阅境包
       </button>
-      <input type="file" hidden ref={picker} accept=".json,.zip" disabled={busy}
+      <input type="file" hidden ref={picker} accept=".unbound,.json,.zip" disabled={busy}
         data-testid="input-import-archive" onChange={e => {
           const file = e.currentTarget.files?.[0];
           e.currentTarget.value = '';

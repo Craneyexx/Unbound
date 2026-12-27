@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   DEFAULT_TAVERN_COMPAT_PREFERENCES,
+  resolveGlobalPresetId,
   type TavernCompatPreferences,
 } from '@core/theater/appPreferences.js';
 import { FolioSwitch } from '@ui/components/primitives/index.js';
@@ -15,12 +16,21 @@ export function TavernCompatSettings({
   quickReplySets,
   globalVars,
   appPreferencesStore,
+  tavernCompat,
+  onUpdateTavernCompat,
   onAppPreferencesChanged,
 }: SettingsViewProps) {
-  const [prefs, setPrefs] = useState<TavernCompatPreferences>(DEFAULT_TAVERN_COMPAT_PREFERENCES);
-  const [loaded, setLoaded] = useState(false);
+  const [prefs, setPrefs] = useState<TavernCompatPreferences>(
+    tavernCompat ?? DEFAULT_TAVERN_COMPAT_PREFERENCES,
+  );
+  const [loaded, setLoaded] = useState(Boolean(tavernCompat));
 
   useEffect(() => {
+    if (tavernCompat) {
+      setPrefs(tavernCompat);
+      setLoaded(true);
+      return;
+    }
     let alive = true;
     void appPreferencesStore.loadTavernCompat().then((next) => {
       if (!alive) return;
@@ -30,14 +40,22 @@ export function TavernCompatSettings({
     return () => {
       alive = false;
     };
-  }, [appPreferencesStore]);
+  }, [appPreferencesStore, tavernCompat]);
 
-  async function commit(next: TavernCompatPreferences) {
-    setPrefs(next);
-    const saved = await appPreferencesStore.saveTavernCompat(next);
-    setPrefs(saved);
+  async function commit(patch: Partial<TavernCompatPreferences>) {
+    const optimistic = { ...prefs, ...patch };
+    setPrefs(optimistic);
+    if (onUpdateTavernCompat) {
+      const saved = await onUpdateTavernCompat(patch);
+      setPrefs(saved);
+    } else {
+      const saved = await appPreferencesStore.saveTavernCompat(optimistic);
+      setPrefs(saved);
+    }
     onAppPreferencesChanged?.();
   }
+
+  const globalPresetId = resolveGlobalPresetId(prefs, presets);
 
   const enabledWb = worldBooks.filter((w) => w.enabled).length;
   const enabledRx = regexScripts.filter((r) => !r.disabled).length;
@@ -86,63 +104,90 @@ export function TavernCompatSettings({
       </section>
 
       <section className="pref-card pref-stack">
-        <h3>新局默认兼容策略</h3>
+        <h3>全局对话预设与兼容策略</h3>
+        <p className="ub-muted">
+          对齐酒馆习惯：以下预设与开关为<strong>全局生效</strong>，改动后立即同步所有已有故事与新开故事，无需逐局重复配置。
+        </p>
+        {presets.length > 0 && (
+          <label className="pref-field">
+            <span>当前全局对话预设</span>
+            <select
+              className="ub-select"
+              data-testid="select-compat-global-preset"
+              disabled={!loaded}
+              value={globalPresetId}
+              onChange={(e) => void commit({ activePresetId: e.target.value })}
+            >
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="pref-switch-list">
           <FolioSwitch
             checked={prefs.defaultPureTavernMode}
             disabled={!loaded}
             testId="switch-default-pure-tavern"
-            label="新局默认开启「纯酒馆模式」"
-            description="开启后 100% 尊重原版预设、角色卡、世界书与提示词顺序，自动旁路所有未完特色增强，不注入任何额外系统指令。"
+            label="纯酒馆模式（全局）"
+            description="开启后所有故事 100% 尊重原版预设、角色卡、世界书与提示词顺序，自动旁路所有未完特色增强，不注入额外系统指令。"
             onChange={(defaultPureTavernMode) =>
-              void commit({ ...prefs, defaultPureTavernMode })
+              void commit({ defaultPureTavernMode })
             }
           />
         </div>
 
+        {prefs.defaultPureTavernMode ? (
+          <p className="ub-muted" data-testid="compat-pure-collapsed-note">
+            纯酒馆模式已开启，未完增强默认已暂停。关闭后可单独调节召回、记忆、人物档案与因果骰。
+          </p>
+        ) : (
         <div className="pref-rule">
-          <div className="pref-switch-list">
+          <div className="pref-switch-grid-2">
             <FolioSwitch
               checked={prefs.defaultCanonRecall}
-              disabled={!loaded || prefs.defaultPureTavernMode}
+              disabled={!loaded}
               testId="switch-default-canon-recall"
               label="原著防剧透双跳召回"
               description="从书架开局时，严格按已读水位召回原著细节，绝不泄露未读章节。"
-              onChange={(defaultCanonRecall) => void commit({ ...prefs, defaultCanonRecall })}
+              onChange={(defaultCanonRecall) => void commit({ defaultCanonRecall })}
             />
             <FolioSwitch
               checked={prefs.defaultMemoryLedger}
-              disabled={!loaded || prefs.defaultPureTavernMode}
+              disabled={!loaded}
               testId="switch-default-memory-ledger"
               label="分支连续记忆账本"
               description="正文先落盘、派生记忆独立提交，切换分支时记忆与事实自动隔离。"
-              onChange={(defaultMemoryLedger) => void commit({ ...prefs, defaultMemoryLedger })}
+              onChange={(defaultMemoryLedger) => void commit({ defaultMemoryLedger })}
             />
             <FolioSwitch
               checked={prefs.defaultCastDossier}
-              disabled={!loaded || prefs.defaultPureTavernMode}
+              disabled={!loaded}
               testId="switch-default-cast-dossier"
               label="通用世界观角色档案与外貌锁"
               description="维护在场人物认知边界与外貌穿搭锁定，保持零 OOC 一致性。"
-              onChange={(defaultCastDossier) => void commit({ ...prefs, defaultCastDossier })}
+              onChange={(defaultCastDossier) => void commit({ defaultCastDossier })}
             />
             <FolioSwitch
               checked={prefs.defaultFateDice}
-              disabled={!loaded || prefs.defaultPureTavernMode}
+              disabled={!loaded}
               testId="switch-default-fate-dice"
-              label="新局默认开启无相 3D 因果骰"
-              description="关键抉择时单次合并检定（零额外模型请求），日常过渡保持静默。"
-              onChange={(defaultFateDice) => void commit({ ...prefs, defaultFateDice })}
+              label="无相 3D 因果骰（全局）"
+              description="关键抉择时单次合并检定（零额外模型请求），日常过渡保持静默；气运值仍随每局主角成长保留。"
+              onChange={(defaultFateDice) => void commit({ defaultFateDice })}
             />
           </div>
         </div>
+        )}
       </section>
 
       <div className="pref-note pref-private">
         <Ink name="lock" size={20} />
         <span>
-          第三方酒馆 HTML/JS 前端卡片强制运行于无 <code>allow-same-origin</code> 的严格 CSP 沙盒 iframe
-          中，仅经白名单桥同步草稿与本局变量，物理隔离主应用存储、文件系统与 API Key。
+          API Key 原文永不进入前端 JS，仅由原生密钥库（Keychain / KeyStore）与本地代理按域名绑定注入请求头；
+          第三方酒馆前端卡片采用与原版酒馆一致的同进程兼容模式（<code>allow-scripts allow-same-origin</code>），并默认虚拟化存储与拦截误访问。
         </span>
       </div>
     </div>

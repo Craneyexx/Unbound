@@ -6,12 +6,19 @@
  */
 
 import type { StoragePort } from '@core/ports/index.js';
+import { DEFAULT_UNBOUND_PRESET } from '@core/tavern/preset.js';
 import {
   DEFAULT_CINEMA_CONFIG,
   type CinemaDirectorConfig,
   type CinemaFraming,
   type CinemaScope,
 } from './cinemaDirector.js';
+import {
+  DEFAULT_FATE_DICE_CONFIG,
+  type FateDiceConfig,
+  type FateIntensity,
+} from './fateDice.js';
+import type { TheaterSession } from './sessionStore.js';
 
 export interface CinemaDefaultPreferences {
   enabled: boolean;
@@ -23,11 +30,23 @@ export interface CinemaDefaultPreferences {
 }
 
 export interface TavernCompatPreferences {
+  /** Global active SillyTavern preset ID (null = fall back to first available / builtin default). */
+  activePresetId: string | null;
   defaultPureTavernMode: boolean;
   defaultCanonRecall: boolean;
   defaultMemoryLedger: boolean;
   defaultCastDossier: boolean;
   defaultFateDice: boolean;
+  defaultFateMode: FateDiceConfig['mode'];
+  defaultFateIntensity: FateIntensity;
+  /** Optional BYOK Google Gemini Decisions API gate (`gemini-decision-2`, off by default). */
+  defaultFateDecisionEnabled?: boolean;
+  defaultFateDecisionProfileId?: string | null;
+  defaultFateDecisionModel?: string;
+  /** Optional context token budget (`null` = unlimited; no arbitrary upper cap). */
+  contextTokenBudget?: number | null;
+  /** Toggle for the 1.2s GLSL ink-curtain reveal on freshly launched stories (default true). */
+  openingCurtainEnabled?: boolean;
 }
 
 const VALID_SCOPES = new Set<CinemaScope>(['fragment', 'scene', 'throughMoment', 'highlight']);
@@ -37,6 +56,8 @@ const VALID_SIZES = new Set<CinemaDirectorConfig['imageSize']>([
   '1024x1792',
   '1792x1024',
 ]);
+const VALID_FATE_MODES = new Set<FateDiceConfig['mode']>(['hybrid', 'aiRealismOnly']);
+const VALID_FATE_INTENSITIES = new Set<FateIntensity>(['restrained', 'balanced', 'turbulent']);
 
 export const DEFAULT_CINEMA_PREFERENCES: CinemaDefaultPreferences = {
   enabled: DEFAULT_CINEMA_CONFIG.enabled,
@@ -48,11 +69,19 @@ export const DEFAULT_CINEMA_PREFERENCES: CinemaDefaultPreferences = {
 };
 
 export const DEFAULT_TAVERN_COMPAT_PREFERENCES: TavernCompatPreferences = {
+  activePresetId: null,
   defaultPureTavernMode: false,
   defaultCanonRecall: true,
   defaultMemoryLedger: true,
   defaultCastDossier: true,
-  defaultFateDice: false,
+  defaultFateDice: true,
+  defaultFateMode: DEFAULT_FATE_DICE_CONFIG.mode,
+  defaultFateIntensity: DEFAULT_FATE_DICE_CONFIG.intensity,
+  defaultFateDecisionEnabled: false,
+  defaultFateDecisionProfileId: null,
+  defaultFateDecisionModel: 'gemini-decision-2',
+  contextTokenBudget: null,
+  openingCurtainEnabled: true,
 };
 
 export function normalizeCinemaDefaults(raw: unknown): CinemaDefaultPreferences {
@@ -97,7 +126,43 @@ export function normalizeTavernCompatPreferences(raw: unknown): TavernCompatPref
     return { ...DEFAULT_TAVERN_COMPAT_PREFERENCES };
   }
   const obj = raw as Record<string, unknown>;
+  const activePresetId =
+    typeof obj.activePresetId === 'string' && obj.activePresetId.trim()
+      ? obj.activePresetId.trim()
+      : null;
+  const defaultFateMode =
+    typeof obj.defaultFateMode === 'string' &&
+    VALID_FATE_MODES.has(obj.defaultFateMode as FateDiceConfig['mode'])
+      ? (obj.defaultFateMode as FateDiceConfig['mode'])
+      : DEFAULT_TAVERN_COMPAT_PREFERENCES.defaultFateMode;
+  const defaultFateIntensity =
+    typeof obj.defaultFateIntensity === 'string' &&
+    VALID_FATE_INTENSITIES.has(obj.defaultFateIntensity as FateIntensity)
+      ? (obj.defaultFateIntensity as FateIntensity)
+      : DEFAULT_TAVERN_COMPAT_PREFERENCES.defaultFateIntensity;
+  const rawBudget = obj.contextTokenBudget;
+  const contextTokenBudget =
+    rawBudget === null || rawBudget === undefined || rawBudget === ''
+      ? null
+      : typeof rawBudget === 'number' && Number.isFinite(rawBudget) && Math.floor(rawBudget) >= 512
+        ? Math.floor(rawBudget)
+        : null;
+  const openingCurtainEnabled =
+    typeof obj.openingCurtainEnabled === 'boolean' ? obj.openingCurtainEnabled : true;
+  const defaultFateDecisionEnabled =
+    typeof obj.defaultFateDecisionEnabled === 'boolean'
+      ? obj.defaultFateDecisionEnabled
+      : DEFAULT_TAVERN_COMPAT_PREFERENCES.defaultFateDecisionEnabled;
+  const defaultFateDecisionProfileId =
+    typeof obj.defaultFateDecisionProfileId === 'string' && obj.defaultFateDecisionProfileId.trim()
+      ? obj.defaultFateDecisionProfileId.trim()
+      : null;
+  const defaultFateDecisionModel =
+    typeof obj.defaultFateDecisionModel === 'string' && obj.defaultFateDecisionModel.trim()
+      ? obj.defaultFateDecisionModel.trim()
+      : 'gemini-decision-2';
   return {
+    activePresetId,
     defaultPureTavernMode:
       typeof obj.defaultPureTavernMode === 'boolean'
         ? obj.defaultPureTavernMode
@@ -118,6 +183,60 @@ export function normalizeTavernCompatPreferences(raw: unknown): TavernCompatPref
       typeof obj.defaultFateDice === 'boolean'
         ? obj.defaultFateDice
         : DEFAULT_TAVERN_COMPAT_PREFERENCES.defaultFateDice,
+    defaultFateMode,
+    defaultFateIntensity,
+    defaultFateDecisionEnabled,
+    defaultFateDecisionProfileId,
+    defaultFateDecisionModel,
+    contextTokenBudget,
+    openingCurtainEnabled,
+  };
+}
+
+/**
+ * Resolves the effective global preset ID, falling back safely if the previously
+ * selected preset was deleted or is absent from the loaded preset list.
+ */
+export function resolveGlobalPresetId(
+  prefs: TavernCompatPreferences,
+  presets: ReadonlyArray<{ id: string }>,
+): string {
+  if (prefs.activePresetId && presets.some((p) => p.id === prefs.activePresetId)) {
+    return prefs.activePresetId;
+  }
+  return presets[0]?.id ?? DEFAULT_UNBOUND_PRESET.id;
+}
+
+/**
+ * Applies pure-global engine settings (preset, compat toggles, world book policy,
+ * and fate dice enabled/mode/intensity) over a story session snapshot without
+ * mutating story-owned data (messages, character card, cast, ledger, or fortune).
+ */
+export function applyGlobalEngineSettings(
+  session: TheaterSession,
+  prefs: TavernCompatPreferences,
+  presets: ReadonlyArray<{ id: string }>,
+): TheaterSession {
+  const prevFate = session.fateDiceConfig ?? DEFAULT_FATE_DICE_CONFIG;
+  return {
+    ...session,
+    presetId: resolveGlobalPresetId(prefs, presets),
+    pureTavernMode: prefs.defaultPureTavernMode,
+    enableCanonRecall: prefs.defaultCanonRecall,
+    enableMemoryLedger: prefs.defaultMemoryLedger,
+    enableCast: prefs.defaultCastDossier,
+    worldBookPolicy: 'all',
+    fateDiceConfig: {
+      ...prevFate,
+      enabled: prefs.defaultFateDice,
+      mode: prefs.defaultFateMode,
+      intensity: prefs.defaultFateIntensity,
+      decisionGate: {
+        enabled: prefs.defaultFateDecisionEnabled === true,
+        profileId: prefs.defaultFateDecisionProfileId ?? null,
+        model: prefs.defaultFateDecisionModel?.trim() || 'gemini-decision-2',
+      },
+    },
   };
 }
 

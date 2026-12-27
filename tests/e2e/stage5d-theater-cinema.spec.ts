@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { clickMainTab } from './navHelper.js';
 
 const SHOT_DIR = path.resolve('artifacts/stage5d/screenshots');
 
@@ -115,7 +116,7 @@ async function setupMockStage(page: Page) {
 
   await page.goto('/');
   await page.getByTestId('tab-settings').click();
-  await page.getByTestId('settings-routes').click();
+  await page.getByTestId('settings-go-workshop-compass').click();
   await page.getByTestId('route-add').click();
   await page.getByTestId('input-endpoint-url').fill('https://stage5d-mock.invalid/v1');
   await page.getByTestId('input-model-name').fill('stage5d-local');
@@ -289,10 +290,21 @@ test('Stage 5D: editorial theater, frameless mist cinema, 3D card deck, folio br
     await capture(page, '07-mobile-deck-front.png');
   }
 
+  // Select 林砚 explicitly (deck may focus 顾清岚 first depending on sort order)
+  const focusedText = await by('deck-focused-detail').innerText();
+  if (!focusedText.includes('林砚')) {
+    await page.keyboard.press('ArrowRight');
+    if (!(await by('deck-focused-detail').innerText()).includes('林砚')) {
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowLeft');
+    }
+  }
+  await expect(by('deck-focused-detail')).toContainText('林砚');
   await by('btn-deck-flip').click();
   await expect(by('deck-focused-detail')).toHaveAttribute('data-flipped', 'true');
   await expect(by('deck-card-back')).toBeVisible();
-  await expect(by('deck-card-back')).toContainText('十年前停运列车');
+  await expect(by('deck-card-back')).toContainText('冷峻寡言，习惯在浓雾里数脚步');
+  await by('btn-deck-toggle-quick-edit').click();
   await expect(by('deck-presence-control')).toBeVisible();
   if (browserName === 'chromium') {
     await capture(page, '08-mobile-deck-back-3d.png');
@@ -303,7 +315,11 @@ test('Stage 5D: editorial theater, frameless mist cinema, 3D card deck, folio br
   await expect(by('btn-deck-presence-away')).toHaveAttribute('aria-pressed', 'true');
   await by('btn-deck-presence-present').click();
   await expect(by('btn-deck-presence-present')).toHaveAttribute('aria-pressed', 'true');
-  await by('btn-close-deck').click();
+  // Hidden secret/knowledge lives inside the full Character Codex sheet
+  await by('btn-deck-open-codex').click();
+  await expect(by('character-codex-sheet')).toBeVisible();
+  await expect(by('character-codex-sheet')).toContainText('十年前停运列车');
+  await page.getByRole('button', { name: '关闭' }).click();
 
   // 4. Branch folio fork & switch feedback + Stage Preferences sliding pills
   await by('btn-turn-more').last().click();
@@ -332,18 +348,18 @@ test('Stage 5D: editorial theater, frameless mist cinema, 3D card deck, folio br
 
   await by('btn-open-theater-drawer').click();
   await by('drawer-tab-visual').click();
-  await expect(page.locator('.st-select .ub-seg-pill')).toBeVisible();
+  await expect(page.locator('.st-select .ub-seg-pill').first()).toBeVisible();
   if (browserName === 'chromium') {
     await capture(page, '10-mobile-paper-visual-prefs.png');
   }
   await by('btn-close-sheet').click();
 
   // 5. Switch to Ink-Night theme and capture 390x844 + 1280x800 (both Paper & Ink-Night)
-  await by('tab-settings').click();
+  await clickMainTab(page, 'tab-settings');
   await by('settings-appearance').click();
   await by('btn-theme-ink').click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink-night');
-  await by('tab-theater').click();
+  await clickMainTab(page, 'tab-theater');
   await expect(by('input-theater-action')).toBeEnabled();
   await by('theater-stage').evaluate((el) => {
     el.scrollTop = el.scrollHeight;

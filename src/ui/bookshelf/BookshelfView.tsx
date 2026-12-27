@@ -5,11 +5,13 @@ import type { ReadingTimeStore, ReadingTimeSummary } from '@core/books/readingTi
 import { BookCoverArtwork } from '@ui/components/BookCoverArtwork.js';
 import { UnboundMark } from '@ui/components/UnboundMark.js';
 import {
+  CollapsibleHeader,
   EmptyState,
   useSheetDragDismiss,
   useSlidingIndicator,
 } from '@ui/components/primitives/index.js';
 import { tactile } from '@ui/feedback/tactileFeedback.js';
+import { Bookshelf3DStage } from '@ui/sanctuary3d/Bookshelf3DStage.js';
 import { bytesToDataUrl, compressImageBytesForGallery } from '@ui/utils/imageCompress.js';
 import { extractEpubCoverAndMeta, extractEpubCoverOnly } from './epubCoverExtract.js';
 
@@ -296,6 +298,7 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
   const [openMenuBookId, setOpenMenuBookId] = useState<string | null>(null);
   const [openMenuDropUp, setOpenMenuDropUp] = useState(false);
   const [detailBookId, setDetailBookId] = useState<string | null>(null);
+  const [inspectBookId, setInspectBookId] = useState<string | null>(null);
   const [coverBusy, setCoverBusy] = useState(false);
   const [coverFeedback, setCoverFeedback] = useState<string | null>(null);
   const [confirmDeleteBook, setConfirmDeleteBook] = useState<BookRecord | null>(null);
@@ -596,10 +599,23 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
     setConfirmDeleteBook(null);
     setOpenMenuBookId(null);
     if (detailBookId === target.id) setDetailBookId(null);
+    if (inspectBookId === target.id) setInspectBookId(null);
     await bookStore.deleteBook(target.id);
     await onBooksChanged();
     tactile.select();
     setNotice(`已从书架移出《${target.title}》（原文件未被删除）`);
+  };
+
+  const handleInspectBookFromCard = (book: BookRecord) => {
+    tactile.select();
+    if (layoutMode === 'list') {
+      setLayoutMode('wall');
+    }
+    setInspectBookId(book.id);
+    const scroller = document.querySelector('main');
+    if (scroller && scroller.scrollTop > 40) {
+      scroller.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const renderMoreMenu = (book: BookRecord, subtle = false) => {
@@ -664,6 +680,18 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
               type="button"
               role="menuitem"
               className="ub-popover-item"
+              data-testid="menu-book-inspect-3d"
+              onClick={() => {
+                setOpenMenuBookId(null);
+                handleInspectBookFromCard(book);
+              }}
+            >
+              3D 抽书检视
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="ub-popover-item"
               data-testid="menu-book-details"
               onClick={() => {
                 tactile.sheetOpen();
@@ -716,7 +744,8 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
         type="button"
         className={`ub-layout-seg-btn ${layoutMode === 'wall' ? 'is-active' : ''}`}
         aria-pressed={layoutMode === 'wall'}
-        aria-label="画廊书墙"
+        aria-label="3D 书阁"
+        title="3D 实体书阁"
         data-testid={layoutMode === 'list' ? 'btn-toggle-shelf-layout' : 'btn-shelf-layout-wall'}
         onClick={() => {
           if (layoutMode !== 'wall') tactile.select();
@@ -735,9 +764,11 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
         className={`ub-layout-seg-btn ${layoutMode === 'list' ? 'is-active' : ''}`}
         aria-pressed={layoutMode === 'list'}
         aria-label="编目书列"
+        title="轻量编目清单"
         data-testid={layoutMode === 'wall' ? 'btn-toggle-shelf-layout' : 'btn-shelf-layout-list'}
         onClick={() => {
           if (layoutMode !== 'list') tactile.select();
+          setInspectBookId(null);
           setLayoutMode('list');
         }}
       >
@@ -757,48 +788,62 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
 
   return (
     <div className={`ub-container ub-shelf-container ${justSettled ? 'is-folio-settled' : ''}`}>
-      {/* Baseline-aligned Editorial Header: Emblem + Noto Serif Title + Compact Right Controls */}
-      <header className="ub-shelf-header">
-        <div className="ub-shelf-header-row">
-          <div className="ub-shelf-header-lead">
-            {!isDesktop && <UnboundMark size={36} />}
-            <div className="ub-shelf-title-stack">
-              <h1 className="ub-editorial-heading">藏书阁</h1>
-              <button
-                type="button"
-                className="ub-shelf-ledger-link"
-                data-testid="reading-time-badge"
-                aria-expanded={showLedger}
-                onClick={() => {
-                  tactile.tap();
-                  setShowLedger((v) => !v);
-                }}
-                title="查看阅读时长账本"
-              >
-                <span data-testid="bookshelf-count">
-                  {books.length === 0 ? '离线书房' : `${books.length} 本藏书`}
-                </span>
-                {readingSummary.totalMinutes > 0 && (
-                  <span className="ub-shelf-sub-time">
-                    · 今日 {readingSummary.todayMinutes} 分
-                  </span>
-                )}
-              </button>
-            </div>
-          </div>
-
-          <div className="ub-shelf-header-actions">
+      {/* Stage 6A Native Collapsible Large-Title Header: Generous top breathing + frosted sticky eyebrow */}
+      <CollapsibleHeader
+        title="藏书阁"
+        testId="bookshelf-collapsible-header"
+        leading={!isDesktop ? <UnboundMark size={38} /> : undefined}
+        subtitle={
+          <button
+            type="button"
+            className="ub-shelf-ledger-link"
+            data-testid="reading-time-badge"
+            aria-expanded={showLedger}
+            onClick={() => {
+              tactile.tap();
+              setShowLedger((v) => !v);
+            }}
+            title="查看阅读时长账本"
+          >
+            <span data-testid="bookshelf-count">
+              {books.length === 0 ? '离线书房' : `${books.length} 本藏书`}
+            </span>
+            {readingSummary.totalMinutes > 0 && (
+              <span className="ub-shelf-sub-time">
+                · 今日 {readingSummary.todayMinutes} 分
+              </span>
+            )}
+          </button>
+        }
+        collapsedTrailing={
+          <span>{books.length === 0 ? '离线书房' : `${books.length} 本`}</span>
+        }
+        actions={
+          <>
             {!isDesktop && onCycleTheme && (
               <button
                 type="button"
-                className="ub-shelf-inkdrop-btn"
+                className="ub-shelf-theme-btn"
                 data-testid="btn-quick-theme-toggle"
-                title={`切换三色纸墨（当前：${themeName} · ${themeSubtitle}）`}
+                title={`切换三境光影（当前：${themeName} · ${themeSubtitle}）`}
                 aria-label={`切换外观，当前${themeName}`}
                 onClick={onCycleTheme}
               >
-                <span className="ub-shelf-inkdrop-bead" aria-hidden="true">
-                  <span className="ub-shelf-inkdrop-core" />
+                <span className="ub-shelf-theme-glyph" aria-hidden="true">
+                  {themeName === '墨夜' ? (
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                    </svg>
+                  ) : themeName === '清朗' ? (
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 3l6 9-6 9-6-9 6-9z" />
+                    </svg>
+                  ) : (
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="12" cy="12" r="4.5" />
+                      <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" />
+                    </svg>
+                  )}
                 </span>
               </button>
             )}
@@ -819,11 +864,15 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
               data-testid="btn-import-book"
               onClick={() => fileInputRef.current?.click()}
             >
-              {importing ? '收入中…' : '导入'}
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              <span>{importing ? '收入中…' : '导入'}</span>
             </button>
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
 
       {/* Expandable Reading Time Ledger Panel */}
       {showLedger && (
@@ -883,9 +932,9 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
         </div>
       )}
 
-      {/* Single-Row Compact Utility Strip: Search + Inline Format Filter + Sort */}
+      {/* Compact Utility Strip: Search + Balanced Controls (zero orphan wrap on 390px) */}
       {books.length > 0 && (
-        <div className="ub-shelf-toolbar">
+        <div className={`ub-shelf-toolbar ${showsFormatFilter ? 'has-format-filter' : ''}`}>
           <div className="ub-search-box">
             <svg
               className="ub-search-icon"
@@ -921,88 +970,134 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
             )}
           </div>
 
-          {showsFormatFilter && (
-            <div className="ub-inline-format-group" role="group" aria-label="按格式筛选">
-              {(
-                [
-                  { id: 'all', label: '全部' },
-                  { id: 'epub', label: 'EPUB' },
-                  { id: 'txt', label: 'TXT' },
-                ] as Array<{ id: ShelfFormatFilter; label: string }>
-              ).map((chip) => {
-                const active = formatFilter === chip.id;
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    className={`ub-inline-format-btn ${active ? 'is-active' : ''}`}
-                    aria-pressed={active}
-                    data-testid={`shelf-filter-${chip.id}`}
-                    onClick={() => {
-                      tactile.select();
-                      setFormatFilter(chip.id);
-                    }}
-                  >
-                    {chip.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {books.length > 1 && (
-            <div className="ub-sort-menu-anchor">
-              <button
-                type="button"
-                className={`ub-sort-icon-btn ${sortBy !== 'recent' ? 'is-active' : ''}`}
-                aria-label={`书架排序：${SORT_LABELS[sortBy]}`}
-                aria-expanded={sortMenuOpen}
-                data-testid="btn-bookshelf-sort"
-                title={`排序：${SORT_LABELS[sortBy]}`}
-                onClick={() => {
-                  tactile.tap();
-                  setSortMenuOpen((v) => !v);
-                }}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M7 4v16" />
-                  <path d="M3 8l4-4 4 4" />
-                  <path d="M17 20V4" />
-                  <path d="M13 16l4 4 4-4" />
-                </svg>
-              </button>
-
-              {sortMenuOpen && (
-                <div className="ub-popover-menu" role="menu" aria-label="书架排序">
-                  {(['recent', 'added', 'title'] as ShelfSortKey[]).map((key) => (
+          <div className="ub-shelf-toolbar-controls">
+            {showsFormatFilter && (
+              <div className="ub-inline-format-group" role="group" aria-label="按格式筛选">
+                {(
+                  [
+                    { id: 'all', label: '全部' },
+                    { id: 'epub', label: 'EPUB' },
+                    { id: 'txt', label: 'TXT' },
+                  ] as Array<{ id: ShelfFormatFilter; label: string }>
+                ).map((chip) => {
+                  const active = formatFilter === chip.id;
+                  return (
                     <button
-                      key={key}
+                      key={chip.id}
                       type="button"
-                      role="menuitemradio"
-                      aria-checked={sortBy === key}
-                      className={`ub-popover-item ${sortBy === key ? 'is-selected' : ''}`}
+                      className={`ub-inline-format-btn ${active ? 'is-active' : ''}`}
+                      aria-pressed={active}
+                      data-testid={`shelf-filter-${chip.id}`}
                       onClick={() => {
                         tactile.select();
-                        setSortBy(key);
-                        setSortMenuOpen(false);
+                        setFormatFilter(chip.id);
                       }}
                     >
-                      <span>{SORT_LABELS[key]}</span>
-                      {sortBy === key && <span aria-hidden="true">✓</span>}
+                      {chip.label}
                     </button>
-                  ))}
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="ub-shelf-toolbar-end">
+              {books.length > 1 && (
+                <div className="ub-sort-menu-anchor">
+                  <button
+                    type="button"
+                    className={`ub-sort-icon-btn ${sortBy !== 'recent' ? 'is-active' : ''}`}
+                    aria-label={`书架排序：${SORT_LABELS[sortBy]}`}
+                    aria-expanded={sortMenuOpen}
+                    data-testid="btn-bookshelf-sort"
+                    title={`排序：${SORT_LABELS[sortBy]}`}
+                    onClick={() => {
+                      tactile.tap();
+                      setSortMenuOpen((v) => !v);
+                    }}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M7 4v16" />
+                      <path d="M3 8l4-4 4 4" />
+                      <path d="M17 20V4" />
+                      <path d="M13 16l4 4 4-4" />
+                    </svg>
+                  </button>
+
+                  {sortMenuOpen && (
+                    <div className="ub-popover-menu" role="menu" aria-label="书架排序">
+                      {(['recent', 'added', 'title'] as ShelfSortKey[]).map((key) => (
+                        <button
+                          key={key}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={sortBy === key}
+                          className={`ub-popover-item ${sortBy === key ? 'is-selected' : ''}`}
+                          onClick={() => {
+                            tactile.select();
+                            setSortBy(key);
+                            setSortMenuOpen(false);
+                          }}
+                        >
+                          <span>{SORT_LABELS[key]}</span>
+                          {sortBy === key && <span aria-hidden="true">✓</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
+
+              {renderLayoutSegmented()}
             </div>
-          )}
+          </div>
         </div>
       )}
 
-      {/* Stage 5B Reading Desk Showcase (Un-nested single fine-paper surface, hardcover hero, silk progress ribbon) */}
+      {/* Stage 6B Full-3D Warm-Lit Wooden Bookshelf Sanctuary (with 2.5D Lite/Reduced-Motion Fallback) */}
+      {layoutMode === 'wall' && (books.length === 0 || filteredBooks.length > 0) && (
+        <Bookshelf3DStage
+          books={filteredBooks}
+          coverUrlMap={coverUrlMap}
+          leadBookId={heroBook?.id ?? null}
+          isDesktop={isDesktop}
+          inspectBookId={inspectBookId}
+          onInspectBookChange={setInspectBookId}
+          onOpenBook={onOpenBook}
+          onOpenBookDetail={(book) => {
+            setCoverFeedback(null);
+            setDetailBookId(book.id);
+          }}
+          onStartTheaterFromBook={onStartTheaterFromBook}
+          onRequestImport={() => fileInputRef.current?.click()}
+        />
+      )}
+
+      {/* Stage 6B Reading Desk Card (Tactile YuePaper showcase synchronized with 3D Walnut Shelf) */}
       {heroBook && (
-        <article className="ub-desk-reading" data-testid="book-card">
+        <article className="ub-desk-reading ub-yue-paper" data-testid="book-card">
           <div className="ub-desk-reading-inner" data-testid="hero-book-card">
-            <div className="ub-desk-more-corner">{renderMoreMenu(heroBook, true)}</div>
+            <div className="ub-desk-more-corner">
+              {layoutMode === 'wall' && (
+                <button
+                  type="button"
+                  className={`ub-desk-inspect-chip ${inspectBookId === heroBook.id ? 'is-active' : ''}`}
+                  data-testid="btn-hero-inspect-3d"
+                  aria-label={`在 3D 书架抽书检视：${heroBook.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (inspectBookId === heroBook.id) {
+                      tactile.tap();
+                      setInspectBookId(null);
+                    } else {
+                      handleInspectBookFromCard(heroBook);
+                    }
+                  }}
+                >
+                  {inspectBookId === heroBook.id ? '放回' : '抽书'}
+                </button>
+              )}
+              {renderMoreMenu(heroBook, true)}
+            </div>
 
             <button
               type="button"
@@ -1122,12 +1217,11 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
                 {isFiltering
                   ? '匹配结果'
                   : showsLeadHero
-                    ? '藏书架'
+                    ? '藏书目录'
                     : SORT_LABELS[sortBy]}
               </h3>
               <span className="ub-collection-count-num ub-mono">{collectionBooks.length}</span>
             </div>
-            {renderLayoutSegmented()}
           </div>
 
           {layoutMode === 'wall' ? (

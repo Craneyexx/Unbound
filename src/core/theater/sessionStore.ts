@@ -12,11 +12,16 @@ import {
 import type { TavernRegexScript } from '@core/tavern/regexPipeline.js';
 import type { TavernWorldBook } from '@core/tavern/worldBook.js';
 import type { CastDossier, StoryInteractionMode } from './castDossier.js';
+import type { CanonDivergenceProfile } from './canonTimeline.js';
+import type { ProtagonistBuildProfile } from './characterBuild.js';
 import { canFollowDistilled } from './canonDistiller.js';
 import type { CinemaDirectorConfig } from './cinemaDirector.js';
-import type { FateBranchMomentum, FateDiceConfig, FateRollOutcome } from './fateDice.js';
+import type { ContinuityLedgerState } from './continuityLedger.js';
+import type { FateBranchMomentum, FateDiceConfig, FateRollOutcome, SceneTension } from './fateDice.js';
 import type { SessionMemoryLedger } from './memoryLedger.js';
+import type { ProgressionState } from './progressionEngine.js';
 import type { StoryReadingDensity, StoryWorldMotif } from './storyVisualTheme.js';
+import type { CharacterVisualSheet, WorldVisualProfile } from './visualConsistency.js';
 
 export interface TheaterSession {
   id: string;
@@ -24,6 +29,8 @@ export interface TheaterSession {
   userName: string;
   characterName: string;
   persona: string;
+  /** Stage 7B: Bound UserPersona ID for this session/branch (null = freeform session identity). */
+  activePersonaId?: string | null;
   presetId: string;
   characterCardId: string | null;
   enabledWorldBookIds: string[];
@@ -41,9 +48,17 @@ export interface TheaterSession {
   forkLabel?: string;
   /** Derived continuity memory ledger strictly isolated to this branch. */
   memoryLedger?: SessionMemoryLedger;
+  /** Stage 7D: Branch-isolated structured continuity ledger, state anchor & contradiction guard. */
+  continuityLedger?: ContinuityLedgerState;
+  /** Stage 7D: Branch-isolated living canon timeline, offstage threads & divergence sandbox. */
+  canonDivergence?: CanonDivergenceProfile;
   /** Slice 3: Interaction mode & universal-worldview cast dossiers with anti-OOC locks. */
   interactionMode?: StoryInteractionMode;
   castDossiers?: CastDossier[];
+  /** Stage 7A: Protagonist character build profile (6-axis attributes, traits, keepsakes, compass, realm). */
+  protagonistProfile?: ProtagonistBuildProfile | null;
+  /** Literary Progression, Companion Growth & 3-Compartment Inventory state (branch-isolated). */
+  progression?: ProgressionState;
   /** M3 Phase 3: Active group-theater focused speaker cast ID (`null` = narrator / full ensemble). */
   activeSpeakerCastId?: string | null;
   /** YueJing 2.0 Story World Visual Motif & Reading Density per session. */
@@ -53,13 +68,19 @@ export interface TheaterSession {
   fateDiceConfig?: FateDiceConfig;
   fateMomentum?: FateBranchMomentum;
   lastFateOutcome?: FateRollOutcome | null;
+  lastSceneTension?: SceneTension;
   /** Slice 4: Zero-OOC film director configuration for scene shots & cast portraits. */
   cinemaConfig?: CinemaDirectorConfig;
+  /** Stage 7C: Anti-face-swap layered visual sheets & world visual anchor (branch-isolated). */
+  visualSheets?: CharacterVisualSheet[];
+  worldVisualProfile?: WorldVisualProfile;
   canon: CanonHandoff | null;
   messages: ChatTurnMessage[];
   chatHeader?: Record<string, unknown>;
   dialogueLayering?: boolean;
   enableCast?: boolean;
+  /** Plan A: Explicit opt-in for multi-character group chat speaker & round controls in the composer. */
+  groupChatMode?: boolean;
   /** The recap is a reader's aid, never a source of story facts. */
   polishedRecap?: string;
   ignoredPeople?: string[];
@@ -73,6 +94,7 @@ export interface TheaterSession {
         reasoning?: string;
         speakerCastId?: string;
         speakerName?: string;
+        dialogueSpeakers?: import('./speakerAttribution.js').DialogueSpeakerTag[];
       }
     >
   >;
@@ -89,6 +111,40 @@ const REGEX_COL = 'tavern_regex';
 const QUICK_REPLY_COL = 'tavern_quick_replies';
 const GLOBAL_VARS_COL = 'tavern_globals';
 
+export interface WorldBookScopeMeta {
+  kind: 'global' | 'canon-deconstruction' | 'canon-distill';
+  boundBookId?: string;
+  boundBookTitle?: string;
+}
+
+export function getWorldBookScopeMeta(book: TavernWorldBook): WorldBookScopeMeta {
+  const source = book.raw?.source;
+  if (source === 'unbound-world-deconstruction') {
+    return {
+      kind: 'canon-deconstruction',
+      boundBookId:
+        typeof book.raw?.bookId === 'string' && book.raw.bookId.trim()
+          ? book.raw.bookId.trim()
+          : undefined,
+      boundBookTitle:
+        typeof book.raw?.bookTitle === 'string' && book.raw.bookTitle.trim()
+          ? book.raw.bookTitle.trim()
+          : undefined,
+    };
+  }
+  if (source === 'unbound-book-distiller') {
+    const origin = book.raw?.unbound_origin as { bookId?: unknown } | undefined;
+    return {
+      kind: 'canon-distill',
+      boundBookId:
+        typeof origin?.bookId === 'string' && origin.bookId.trim()
+          ? origin.bookId.trim()
+          : undefined,
+    };
+  }
+  return { kind: 'global' };
+}
+
 export function usesWorldBook(session: TheaterSession, book: TavernWorldBook | string): boolean {
   const id = typeof book === 'string' ? book : book.id;
   if (session.worldBookPolicy === 'selected') return session.enabledWorldBookIds.includes(id);
@@ -99,7 +155,15 @@ export function usesWorldBook(session: TheaterSession, book: TavernWorldBook | s
   )
     return false;
   // Only the missing-file check has just an id. It must conservatively require a retry.
-  if (typeof book === 'string' || book.raw?.source !== 'unbound-book-distiller') return true;
+  if (typeof book === 'string') return true;
+  const scope = getWorldBookScopeMeta(book);
+  if (scope.kind === 'canon-deconstruction') {
+    if (session.pureTavernMode || !session.canon) return false;
+    if (scope.boundBookId) return session.canon.bookId === scope.boundBookId;
+    if (scope.boundBookTitle) return session.canon.bookTitle.trim() === scope.boundBookTitle;
+    return false;
+  }
+  if (scope.kind !== 'canon-distill') return true;
   return (
     !session.pureTavernMode &&
     session.enableCanonRecall !== false &&

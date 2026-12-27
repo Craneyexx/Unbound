@@ -12,6 +12,7 @@ import type { ModelProfile } from '@core/ai/modelProfiles.js';
 import { isCleartextApproved, normalizeEndpointUrl } from '@core/net/endpointPolicy.js';
 import type { StreamHttpHandle, StreamHttpPort } from '@core/ports/index.js';
 import type { ChatTurnMessage } from '@core/tavern/chatJsonl.js';
+import { extractRecapDigest } from './actNumbering.js';
 import { projectBranchMemoryState, type SessionMemoryLedger } from './memoryLedger.js';
 
 // ============================================================================
@@ -26,15 +27,24 @@ export * from './dataBank.js';
 
 export interface RecapMilestone {
   turnSequence: number;
+  /** 1-based act number counting ONLY `assistant` narrative turns (`null` for user/system). */
+  actNumber: number | null;
+  /** 0-based index in `session.messages` used when jumping back to this turn. */
+  messageIndex: number;
   turnId: string;
   role: 'user' | 'assistant' | 'system';
   speaker: string;
+  /** Concise cleaned digest (no raw `<details>`, HTML tags, or 3,000-word walls). */
   summary: string;
+  /** Full cleaned narrative text available for on-demand expansion. */
+  fullText: string;
+  isTruncated: boolean;
   verifiedFacts: string[];
 }
 
 export interface SessionRecapTimeline {
   totalTurns: number;
+  totalActs: number;
   verifiedFactCount: number;
   pendingCount: number;
   milestones: RecapMilestone[];
@@ -54,32 +64,43 @@ export function buildSessionRecapTimeline(
     factsByTurn.set(fact.turnId, arr);
   }
 
+  let actCounter = 0;
   const milestones: RecapMilestone[] = messages.map((m, idx) => {
-    const compact = m.content.replace(/\s+/g, ' ').trim();
-    const summary = compact || '（空幕）';
+    const isAssistant = m.role === 'assistant';
+    if (isAssistant) actCounter += 1;
+    const { digest, fullCleanText, isTruncated } = extractRecapDigest(m.content, isAssistant ? 150 : 120);
     return {
       turnSequence: idx + 1,
+      actNumber: isAssistant ? actCounter : null,
+      messageIndex: idx,
       turnId: m.id,
       role: m.role,
       speaker: m.name,
-      summary,
+      summary: digest || '（空幕）',
+      fullText: fullCleanText || '（空幕）',
+      isTruncated,
       verifiedFacts: factsByTurn.get(m.id) ?? [],
     };
   });
 
   const mdLines = [
     `# 前情提要 · ${title}`,
-    `- 共 ${messages.length} 幕 · 已核实记忆 ${projected.currentFacts.length} 条`,
+    `- 共 ${actCounter} 幕（${messages.length} 条记录） · 已核实记忆 ${projected.currentFacts.length} 条`,
     '',
     ...milestones.map((ms) => {
       const factTail =
         ms.verifiedFacts.length > 0 ? `\n  - 记忆变更：${ms.verifiedFacts.join('；')}` : '';
-      return `${ms.turnSequence}. **${ms.speaker}**：${ms.summary}${factTail}`;
+      const heading =
+        ms.actNumber !== null
+          ? `第 ${ms.actNumber} 幕 · **${ms.speaker}**`
+          : `你的行动（${ms.speaker}）`;
+      return `${heading}：${ms.summary}${factTail}`;
     }),
   ];
 
   return {
     totalTurns: messages.length,
+    totalActs: actCounter,
     verifiedFactCount: projected.currentFacts.length,
     pendingCount: projected.pendingRecords.length,
     milestones,

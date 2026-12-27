@@ -7,7 +7,7 @@ import {
   type TavernWorldBook,
   type WorldBookEntry,
 } from '@core/tavern/worldBook.js';
-import { usesWorldBook } from '@core/theater/sessionStore.js';
+import { getWorldBookScopeMeta, usesWorldBook } from '@core/theater/sessionStore.js';
 import {
   DeleteAction,
   Empty,
@@ -483,6 +483,7 @@ export function WorldLibrary() {
             const enabled = book.entries.filter((e) => e.enabled);
             const n = enabled.filter((e) => e.constant).length;
             const selected = !session || usesWorldBook(session, book);
+            const scope = getWorldBookScopeMeta(book);
             return (
               <article className="wk-paper" key={book.id} data-testid="tavern-wb-item">
                 <div className="wk-row">
@@ -520,14 +521,25 @@ export function WorldLibrary() {
                 {book.entries.length > 0 && (
                   <p className="wk-lines">{book.entries.map(entryTitle).join(' · ')}</p>
                 )}
-                {book.raw?.source === 'unbound-book-distiller' && (
+                {scope.kind === 'canon-deconstruction' && (
+                  <p className="wk-note">
+                    原著专属 · 仅在对应原著穿书局自动生效，不串入其他书或纯酒馆
+                  </p>
+                )}
+                {scope.kind === 'canon-distill' && (
                   <p className="wk-note">
                     原著蒸馏 ·{' '}
                     {book.raw.unbound_origin ? '仅自动跟随同书已读范围' : '请在存档中手动选用'}
                   </p>
                 )}
                 {!selected && book.enabled && (
-                  <p className="wk-note">当前存档未选用，可在剧场「互动与预设」中开启。</p>
+                  <p className="wk-note">
+                    {scope.kind === 'canon-deconstruction'
+                      ? '已开启 · 当前打开的并非本书，已自动隔离'
+                      : scope.kind === 'canon-distill' && book.raw.unbound_origin
+                        ? '已开启 · 当前局不在本书已读范围，已自动隔离'
+                        : '当前存档未选用，可在剧场「互动与预设」中开启。'}
+                  </p>
                 )}
                 <div className="wk-row wk-endbar">
                   <button

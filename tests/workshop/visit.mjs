@@ -64,10 +64,31 @@ function commands() {
     );
   }
   async function tap(id, which) {
+    if (id.startsWith('tab-') && !all(id).some(visible)) {
+      const backLobby = all('btn-theater-back-lobby').find(visible);
+      if (backLobby) {
+        backLobby.click();
+        await paint();
+      }
+    }
     const el = await ready(id, which);
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     el.click();
     await paint();
+    if (id === 'tab-theater') {
+      const continueLead = all('btn-lobby-continue-lead').find(visible);
+      if (continueLead) {
+        continueLead.click();
+        await paint();
+      }
+    }
+    if (id === 'tab-tavern') {
+      const listToggle = await ready('workshop-view-list');
+      if (listToggle.getAttribute('aria-pressed') !== 'true') {
+        listToggle.click();
+        await paint();
+      }
+    }
   }
   async function fill(id, text) {
     const el = await ready(id);

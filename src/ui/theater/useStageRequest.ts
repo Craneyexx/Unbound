@@ -8,7 +8,11 @@ import {
   type PromptChatMessage,
   type RouteAttemptEntry,
 } from '@core/ai/client.js';
-import type { ModelProfile, ModelProfileStore } from '@core/ai/modelProfiles.js';
+import {
+  DEFAULT_TRANSPORT_SETTINGS,
+  type ModelProfile,
+  type ModelProfileStore,
+} from '@core/ai/modelProfiles.js';
 import type { StreamHttpPort } from '@core/ports/index.js';
 import type { TavernSamplingParams } from '@core/tavern/preset.js';
 import { chatEndpoint } from '@core/theater/stageActions.js';
@@ -43,6 +47,8 @@ type RequestSpec = {
   messages: PromptChatMessage[];
   sampling?: TavernSamplingParams;
   customBody?: Record<string, unknown>;
+  customExcludeBody?: readonly string[];
+  finalRequestBodyOverride?: Record<string, unknown>;
   assembled?: AssembledPromptResult;
   onDelta?: (delta: { content: string; reasoning: string }) => void;
   onRoute?: (profile: ModelProfile) => void;
@@ -104,7 +110,10 @@ export function useStageRequest({ http, profileStore, requestLogStore }: Request
     const active = () => job.current === current;
     let submitted = false;
     try {
-      const enabled = await profileStore.listProfiles();
+      const [enabled, transport] = await Promise.all([
+        profileStore.listProfiles(),
+        profileStore.getTransportSettings().catch(() => ({ ...DEFAULT_TRANSPORT_SETTINGS })),
+      ]);
       if (!active()) return null;
       const routes: RouteAttemptEntry[] = await Promise.all(
         spec.profiles.map(async (p) => {
@@ -131,9 +140,31 @@ export function useStageRequest({ http, profileStore, requestLogStore }: Request
       const record = (status: TheaterRequestLogEntry['status'], errorMessage?: string) => {
         const hits = spec.assembled ? hitDetails(spec.assembled) : undefined;
         const body =
-          profile.provider === 'gemini'
-            ? buildGeminiRequestBody(spec.messages, spec.sampling)
-            : buildOpenAIRequestBody(profile.model, spec.messages, spec.sampling, spec.customBody);
+          spec.finalRequestBodyOverride && profile.provider !== 'gemini'
+            ? {
+                ...spec.finalRequestBodyOverride,
+                model: profile.model,
+                stream: transport.streamEnabled,
+                ...(profile.reasoningEffort && profile.reasoningEffort !== 'default'
+                  ? { reasoning_effort: profile.reasoningEffort }
+                  : {}),
+              }
+            : profile.provider === 'gemini'
+              ? buildGeminiRequestBody(
+                  spec.messages,
+                  spec.sampling,
+                  profile.reasoningEffort,
+                  profile.model,
+                )
+              : buildOpenAIRequestBody(
+                  profile.model,
+                  spec.messages,
+                  spec.sampling,
+                  spec.customBody,
+                  profile.reasoningEffort,
+                  spec.customExcludeBody,
+                  { stream: transport.streamEnabled },
+                );
         return requestLogStore.appendLog(
           {
             id: 'req_' + started + '_' + Math.random().toString(36).slice(2),
@@ -161,9 +192,9 @@ export function useStageRequest({ http, profileStore, requestLogStore }: Request
       };
       const safeError = (err: Error) => {
         if (err instanceof ModelResponseError) return err.message;
-        const httpCode = err.message.match(/HTTP \d{3}/)?.[0];
-        return httpCode
-          ? httpCode + '，请求已发出，请核对路线和配额。'
+        const httpMatch = err.message.match(/HTTP \d{3}/)?.[0];
+        return httpMatch
+          ? httpMatch + '，请求已发出，请核对路线和配额。'
           : '连接中断或没有收到有效响应，可能已发出请求。请检查服务后再试。';
       };
       current.stop = () => {
@@ -183,6 +214,7 @@ export function useStageRequest({ http, profileStore, requestLogStore }: Request
         spec.customBody,
         {
           fallbackOnHttpRejectionOnly: true,
+          finalRequestBodyOverride: spec.finalRequestBodyOverride,
           onRouteStart: (p) => {
             profile = p;
             if (active()) spec.onRoute?.(p);
@@ -203,6 +235,8 @@ export function useStageRequest({ http, profileStore, requestLogStore }: Request
             failure = err;
           },
         },
+        spec.customExcludeBody,
+        transport,
       );
       current.handle = handle;
       await handle.completed;

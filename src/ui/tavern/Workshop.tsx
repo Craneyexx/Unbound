@@ -9,13 +9,29 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import type { BookRecord, BookStore } from '@core/books/bookStore.js';
+import type { ModelProfile, ModelProfileStore } from '@core/ai/modelProfiles.js';
+import type { AppRuntimePorts } from '@core/ports/index.js';
 import type { TavernCharacterCard } from '@core/tavern/characterCard.js';
+import type { InstalledTavernPlugin } from '@core/tavern/pluginImporter.js';
 import type { TavernPreset } from '@core/tavern/preset.js';
 import type { QuickReplySet } from '@core/tavern/quickReply.js';
 import type { TavernRegexScript } from '@core/tavern/regexPipeline.js';
+import type {
+  ScheduledTaskRunLog,
+  XiaobaiRuntimePrefs,
+  XiaobaiScheduledTask,
+} from '@core/tavern/scheduledTasks.js';
+import type { TavernRuntimeLogEntry } from '@core/tavern/tavernHostRuntime.js';
 import type { TavernWorldBook } from '@core/tavern/worldBook.js';
+import type {
+  AppPreferencesStore,
+  TavernCompatPreferences,
+} from '@core/theater/appPreferences.js';
+import type { CinemaGalleryStore } from '@core/theater/cinemaDirector.js';
 import type { TavernWorkspaceStore, TheaterSession } from '@core/theater/sessionStore.js';
+import type { WorkbenchArtifactId } from '@core/tavern/workbench3dLogic.js';
 import type { DataBankDocument, DataBankStore } from '@core/theater/dataBankAndRecap.js';
+import type { RequestLogStore } from '@core/theater/requestLog.js';
 import { CopyButton } from '@ui/components/CopyButton.js';
 import { exportFile } from '@ui/components/exportFile.js';
 import { useSheetDragDismiss, useSlidingIndicator } from '@ui/components/primitives/index.js';
@@ -36,19 +52,53 @@ export type WorkshopChange = {
   phase: 'writing' | 'stale' | 'retrying';
 };
 
+export interface WorkshopNavigationTarget {
+  artifact: WorkbenchArtifactId;
+  subTab?: string;
+  nonce: number;
+}
+
 export interface WorkshopProps {
+  runtime: AppRuntimePorts;
+  profileStore: ModelProfileStore;
+  cinemaStore: CinemaGalleryStore;
+  appPreferencesStore: AppPreferencesStore;
+  profiles: ModelProfile[];
+  onProfilesChanged: () => Promise<void>;
+  onWorkspaceReload: () => Promise<void>;
   workspace: TavernWorkspaceStore;
   books: BookRecord[];
   bookStore: BookStore;
   sessions: TheaterSession[];
   activeSessionId: string | null;
   dataBankStore: DataBankStore;
+  requestLogStore?: RequestLogStore;
   presets: TavernPreset[];
   cards: TavernCharacterCard[];
   worldBooks: TavernWorldBook[];
   regexScripts: TavernRegexScript[];
   quickReplySets: QuickReplySet[];
   globalVars: Record<string, string>;
+  tavernCompat?: TavernCompatPreferences;
+  onUpdateTavernCompat?: (patch: Partial<TavernCompatPreferences>) => Promise<TavernCompatPreferences>;
+  installedPlugins?: InstalledTavernPlugin[];
+  tavernExtensionSettings?: Record<string, unknown>;
+  tavernVirtualStorage?: Record<string, string>;
+  onSaveExtensionSettings?: (next: Record<string, unknown>) => Promise<void>;
+  onSaveVirtualStorage?: (next: Record<string, string>) => Promise<void>;
+  customTasks?: XiaobaiScheduledTask[];
+  xiaobaiPrefs?: XiaobaiRuntimePrefs;
+  runtimeLogs?: TavernRuntimeLogEntry[];
+  taskRunLogs?: ScheduledTaskRunLog[];
+  onSavePlugin?: (plugin: InstalledTavernPlugin) => Promise<void>;
+  onDeletePlugin?: (id: string) => Promise<void>;
+  onSaveTask?: (task: XiaobaiScheduledTask) => Promise<void>;
+  onDeleteTask?: (id: string) => Promise<void>;
+  onUpdateXiaobaiPrefs?: (patch: Partial<XiaobaiRuntimePrefs>) => Promise<void>;
+  onRunTask?: (task: XiaobaiScheduledTask) => Promise<void>;
+  onClearRuntimeLogs?: () => void;
+  navigationTarget?: WorkshopNavigationTarget | null;
+  onNavigationTargetConsumed?: () => void;
   onReload: (resource: WorkshopResource) => Promise<void>;
   change?: WorkshopChange;
   onChangeStatus: (change: WorkshopChange | undefined) => void;

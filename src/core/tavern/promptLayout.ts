@@ -3,8 +3,20 @@ import type { CanonHandoff } from '@core/books/bookStore.js';
 import type { TavernCharacterCard } from './characterCard.js';
 import type { ChatTurnMessage } from './chatJsonl.js';
 import { expandTavernMacros, type MacroContext } from './macros.js';
-import type { PresetPromptRole, TavernPreset, TavernPresetPrompt } from './preset.js';
+import {
+  getPresetEmbeddedRegexScripts,
+  getPresetPostProcessing,
+  getPresetSPresetConfig,
+  type PresetPromptRole,
+  type TavernPreset,
+  type TavernPresetPrompt,
+} from './preset.js';
 import { applyRegexPipeline, REGEX_PLACEMENT, type TavernRegexScript } from './regexPipeline.js';
+import {
+  applyChatSquash,
+  applyPromptPostProcessing,
+  type PromptPostProcessingMode,
+} from './spresetEngine.js';
 import {
   inspectWorldBooks,
   type TavernWorldBook,
@@ -18,10 +30,23 @@ export interface WorldBookInjection extends WorldBookEvidence {
   text: string;
 }
 
+export interface TavernLayoutSPresetMeta {
+  present: boolean;
+  macroNest: boolean;
+  chatSquash: boolean;
+  postProcessing: PromptPostProcessingMode;
+  presetRegexCount: number;
+  enabledFeatureKeys: string[];
+}
+
 export interface TavernLayout {
   messages: PromptChatMessage[];
   activatedLore: WorldBookInjection[];
   evidence: WorldBookEvidence[];
+  spresetApplied?: TavernLayoutSPresetMeta;
+  estimatedPromptTokens?: number;
+  trimmedHistoryCount?: number;
+  hiddenHistoryCount?: number;
 }
 
 interface LayoutInput {
@@ -33,6 +58,29 @@ interface LayoutInput {
   pureTavernMode?: boolean;
   generationType?: string;
   canon?: CanonHandoff | null;
+  /** Optional context token budget (`null`/`undefined` = unlimited; no arbitrary upper cap). */
+  contextTokenBudget?: number | null;
+}
+
+/** Lightweight cross-platform token estimate (CJK chars ~1.4, ASCII/other ~0.25, +4 msg overhead). */
+export function estimatePromptTokens(text: string): number {
+  if (!text) return 0;
+  let cjk = 0;
+  let other = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (
+      (code >= 0x4e00 && code <= 0x9fff) ||
+      (code >= 0x3400 && code <= 0x4dbf) ||
+      (code >= 0x3000 && code <= 0x303f) ||
+      (code >= 0xff00 && code <= 0xffef)
+    ) {
+      cjk += 1;
+    } else {
+      other += 1;
+    }
+  }
+  return Math.ceil(cjk * 1.4 + other / 4);
 }
 
 type Piece =
@@ -164,9 +212,30 @@ export function layoutTavernMessages(
   ctx: MacroContext,
   context: string[],
 ): TavernLayout {
-  const { preset, characterCard: card, history, pureTavernMode: pure } = input;
-  const expand = (text: string) => expandTavernMacros(text, ctx);
-  const scripts = [...input.regexScripts, ...(card?.embeddedRegexScripts ?? [])];
+  const { preset, characterCard: card, pureTavernMode: pure } = input;
+  const hiddenHistoryCount = input.history.filter((turn) => turn.hiddenFromAi === true).length;
+  const history = hiddenHistoryCount > 0 ? input.history.filter((turn) => !turn.hiddenFromAi) : input.history;
+  const spreset = getPresetSPresetConfig(preset);
+  const presetRegex = getPresetEmbeddedRegexScripts(preset);
+  const effectiveCtx: MacroContext = {
+    ...ctx,
+    macroNest: ctx.macroNest ?? spreset.macroNest,
+    generationType: ctx.generationType ?? input.generationType ?? 'normal',
+    lastMessageId: ctx.lastMessageId ?? Math.max(0, history.length - 1),
+    description: ctx.description ?? card?.description,
+    personality: ctx.personality ?? card?.personality,
+    mesExamples: ctx.mesExamples ?? card?.mesExample,
+    firstMessage: ctx.firstMessage ?? card?.firstMes,
+    alternateGreetings: ctx.alternateGreetings ?? card?.alternateGreetings,
+  };
+  const expand = (text: string) => expandTavernMacros(text, effectiveCtx);
+
+  const baseIds = new Set(input.regexScripts.map((rx) => rx.id));
+  const scripts: TavernRegexScript[] = [
+    ...input.regexScripts,
+    ...presetRegex.filter((rx) => !baseIds.has(rx.id)),
+    ...(card?.embeddedRegexScripts ?? []),
+  ];
   const books = [...input.worldBooks];
   if (card?.embeddedWorldBook && !books.some((book) => book.id === card.embeddedWorldBook?.id)) {
     books.push(card.embeddedWorldBook);
@@ -365,6 +434,7 @@ export function layoutTavernMessages(
   };
 
   before.forEach(emit);
+  const historyIndices: number[] = [];
   if (current === after) {
     for (let i = 0; i <= history.length; i += 1) {
       const pending = gaps.get(i);
@@ -385,9 +455,67 @@ export function layoutTavernMessages(
               depth: history.length - 1 - i,
               expandMacros: expand,
             });
+      historyIndices.push(messages.length);
       messages.push({ role: turn.role, content });
     }
   }
   after.forEach(emit);
-  return { messages, activatedLore, evidence };
+
+  // Explicit optional context token budget: trim oldest visible history turns first while
+  // always preserving system/preset/character prompts, depth lore, and at least the latest 1 history turn.
+  let trimmedHistoryCount = 0;
+  let workingMessages = messages;
+  const budget =
+    typeof input.contextTokenBudget === 'number' &&
+    Number.isFinite(input.contextTokenBudget) &&
+    input.contextTokenBudget >= 512
+      ? Math.floor(input.contextTokenBudget)
+      : null;
+  if (budget !== null && historyIndices.length > 1) {
+    const tokenCounts = workingMessages.map((m) => estimatePromptTokens(m.content) + 4);
+    let total = tokenCounts.reduce((acc, n) => acc + n, 0);
+    const dropSet = new Set<number>();
+    for (let h = 0; h < historyIndices.length - 1 && total > budget; h += 1) {
+      const msgIdx = historyIndices[h];
+      dropSet.add(msgIdx);
+      total -= tokenCounts[msgIdx];
+      trimmedHistoryCount += 1;
+    }
+    if (dropSet.size > 0) {
+      workingMessages = workingMessages.filter((_, idx) => !dropSet.has(idx));
+    }
+  }
+
+  // Stage 7E: SPreset.ChatSquash, squash_system_messages & prompt post-processing
+  let finalMessages = workingMessages;
+  const effectivePostMode = getPresetPostProcessing(preset);
+  if (spreset.chatSquash?.enabled) {
+    finalMessages = applyChatSquash(finalMessages, spreset.chatSquash);
+  } else if (preset.raw.squash_system_messages === true && !effectivePostMode) {
+    finalMessages = applyPromptPostProcessing(finalMessages, 'merge');
+  }
+  if (effectivePostMode) {
+    finalMessages = applyPromptPostProcessing(finalMessages, effectivePostMode);
+  }
+  const estimatedPromptTokens = finalMessages.reduce(
+    (sum, m) => sum + estimatePromptTokens(m.content) + 4,
+    0,
+  );
+
+  return {
+    messages: finalMessages,
+    activatedLore,
+    evidence,
+    estimatedPromptTokens,
+    trimmedHistoryCount,
+    hiddenHistoryCount,
+    spresetApplied: {
+      present: spreset.present,
+      macroNest: spreset.macroNest,
+      chatSquash: Boolean(spreset.chatSquash?.enabled),
+      postProcessing: effectivePostMode,
+      presetRegexCount: presetRegex.length,
+      enabledFeatureKeys: spreset.enabledFeatureKeys,
+    },
+  };
 }

@@ -23,29 +23,29 @@ function contrastRatio(hexA: string, hexB: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-describe('theme tokens (Stage 5A hardcover palettes & WCAG AA)', () => {
-  it('resolves Stage 5A built-in 3-palette themes (paper/clear/ink-night) with offline Noto Serif SC and custom overrides', () => {
+describe('theme tokens (Stage 6A YueJing glaze palettes & WCAG AA)', () => {
+  it('resolves Stage 6A built-in 3-palette themes (paper/clear/ink-night) with jade/azure/gilt glow, offline Noto Serif SC and custom overrides', () => {
     const paper = resolveThemeTokens('paper');
     expect(paper.colorScheme).toBe('light');
-    expect(paper.bgCanvas).toBe('#F4EFE6');
-    expect(paper.bgSurface).toBe('#FCF9F2');
-    expect(paper.accentPrimary).toBe('#24352E');
-    expect(paper.onAccentPrimary).toBe('#FCF9F2');
-    expect(paper.sealAccent).toBe('#B53E2F');
+    expect(paper.bgCanvas).toBe('#F3EEE3');
+    expect(paper.bgSurface).toBe('#FCFBF7');
+    expect(paper.accentPrimary).toBe('#1F6B57');
+    expect(paper.onAccentPrimary).toBe('#FCFBF7');
+    expect(paper.sealAccent).toBe('#BD4738');
     expect(paper.fontReading).toContain('Noto Serif SC Variable');
 
     const clear = resolveThemeTokens('clear');
     expect(clear.colorScheme).toBe('light');
-    expect(clear.bgCanvas).toBe('#F3F5F7');
-    expect(clear.accentPrimary).toBe('#1A2736');
+    expect(clear.bgCanvas).toBe('#EEF4FA');
+    expect(clear.accentPrimary).toBe('#185B94');
     expect(clear.onAccentPrimary).toBe('#FFFFFF');
 
     const inkNight = resolveThemeTokens('ink-night');
     expect(inkNight.colorScheme).toBe('dark');
-    expect(inkNight.bgCanvas).toBe('#0F1215');
-    expect(inkNight.bgSurface).toBe('#171B20');
-    expect(inkNight.accentPrimary).toBe('#D4B06A');
-    expect(inkNight.onAccentPrimary).toBe('#121519');
+    expect(inkNight.bgCanvas).toBe('#0A0E13');
+    expect(inkNight.bgSurface).toBe('#121922');
+    expect(inkNight.accentPrimary).toBe('#D9A95B');
+    expect(inkNight.onAccentPrimary).toBe('#11161D');
 
     const customized = resolveThemeTokens('ink-night', {
       accentPrimary: '#2E6B4E',
@@ -60,10 +60,12 @@ describe('theme tokens (Stage 5A hardcover palettes & WCAG AA)', () => {
 
     const cssVars = tokensToCssVariables(customized);
     expect(cssVars['--ub-accent-primary']).toBe('#2E6B4E');
-    expect(cssVars['--ub-on-accent']).toBe('#121519');
-    expect(cssVars['--ub-seal-accent']).toBe('#D96452');
+    expect(cssVars['--ub-on-accent']).toBe('#11161D');
+    expect(cssVars['--ub-seal-accent']).toBe('#E06B58');
     expect(cssVars['--ub-font-serif']).toContain('Noto Serif SC Variable');
     expect(cssVars['--ub-reading-size']).toBe('21px');
+    expect(cssVars['--ub-paper-wash-start']).toBeTruthy();
+    expect(cssVars['--ub-dock-pill-bg']).toBeTruthy();
     expect(Object.values(cssVars).some((v) => v.includes('color-mix('))).toBe(false);
   });
 

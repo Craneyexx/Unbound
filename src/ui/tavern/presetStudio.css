@@ -5,6 +5,39 @@
   padding: 18px 20px;
   align-items: center;
 }
+.wk-preset.is-global-active {
+  border-color: var(--ub-accent-primary-rim, var(--ub-accent-primary));
+  box-shadow: inset 0 0 0 1px var(--ub-accent-primary-soft);
+}
+.wk-label.is-global {
+  color: var(--ub-accent-primary);
+  background: var(--ub-accent-primary-soft);
+  border-color: var(--ub-accent-primary-rim, rgba(46, 107, 94, 0.3));
+  font-weight: 650;
+}
+.wk .wk-global-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 12px;
+  margin-right: 6px;
+  border-radius: 999px;
+  border: 1px solid var(--ub-accent-primary-rim, rgba(46, 107, 94, 0.38));
+  background: var(--ub-accent-primary-soft);
+  color: var(--ub-accent-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 110ms var(--ub-ease-press), background-color 140ms ease;
+}
+.wk .wk-global-btn:active {
+  transform: scale(0.96);
+}
+.wk .wk-global-btn:hover:not(:disabled) {
+  border-color: var(--ub-accent-primary);
+}
 .wk-preset .wk-item-text {
   gap: 6px;
 }
@@ -64,8 +97,14 @@
   align-items: center;
   position: relative;
   border-radius: var(--ub-radius-control);
-  background: var(--ub-bg-elevated);
+  background-color: var(--ub-bg-elevated);
+  background-image: linear-gradient(
+    138deg,
+    var(--ub-paper-wash-start, rgba(255, 254, 250, 0.96)) 0%,
+    var(--ub-paper-wash-end, rgba(243, 236, 222, 0.2)) 100%
+  );
   border: var(--wk-line);
+  box-shadow: inset 0 0.75px 0 var(--ub-specular-top);
 }
 .wk-prompt.is-off {
   opacity: 0.72;
@@ -101,19 +140,26 @@
 }
 @media (max-width: 680px) {
   .wk-preset {
-    padding: 15px;
-    position: relative;
-    gap: 0;
-    display: block;
+    padding: 15px 16px 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
   }
   .wk-preset .wk-buttons {
-    position: absolute;
-    top: 8px;
-    right: 7px;
+    position: static;
+    justify-content: flex-end;
+    padding-top: 8px;
+    border-top: 1px solid var(--ub-border-subtle);
+    gap: 4px;
+  }
+  .wk-preset .wk-buttons .wk-global-btn {
+    margin-right: auto;
   }
   .wk-preset .wk-item-text > .wk-row {
-    padding-right: 76px;
-    gap: 5px;
+    padding-right: 0;
+    gap: 6px;
+    flex-wrap: wrap;
   }
   .wk-prompt {
     grid-template-columns: 26px minmax(0, 1fr) 44px;

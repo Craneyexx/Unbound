@@ -96,13 +96,15 @@ private final class ExportPickerCoordinator: NSObject, UIDocumentPickerDelegate,
 
 private final class ActiveStreamEntry {
     let streamId: String
+    let encodeBase64: Bool
     var task: URLSessionDataTask?
     var carry: [UInt8] = []
     var cancelled = false
     var finished = false
 
-    init(streamId: String) {
+    init(streamId: String, encodeBase64: Bool = false) {
         self.streamId = streamId
+        self.encodeBase64 = encodeBase64
     }
 }
 
@@ -133,13 +135,13 @@ private final class StreamSessionManager: NSObject, URLSessionDataDelegate, @unc
         super.init()
     }
 
-    func start(streamId: String, request: URLRequest) -> Bool {
+    func start(streamId: String, request: URLRequest, encodeBase64: Bool = false) -> Bool {
         lock.lock()
         if entriesById[streamId] != nil {
             lock.unlock()
             return false
         }
-        let entry = ActiveStreamEntry(streamId: streamId)
+        let entry = ActiveStreamEntry(streamId: streamId, encodeBase64: encodeBase64)
         let task = session.dataTask(with: request)
         entry.task = task
         entriesById[streamId] = entry
@@ -249,10 +251,18 @@ private final class StreamSessionManager: NSObject, URLSessionDataDelegate, @unc
                 combined = entry.carry
                 combined.append(contentsOf: data)
             }
-            let (complete, remainder) = splitCompleteUtf8Prefix(combined)
-            entry.carry = remainder
-            if !complete.isEmpty {
-                chunkText = String(decoding: complete, as: UTF8.self)
+            if entry.encodeBase64 {
+                let usable = (combined.count / 3) * 3
+                if usable > 0 {
+                    chunkText = Data(combined[0..<usable]).base64EncodedString()
+                }
+                entry.carry = usable < combined.count ? Array(combined[usable..<combined.count]) : []
+            } else {
+                let (complete, remainder) = splitCompleteUtf8Prefix(combined)
+                entry.carry = remainder
+                if !complete.isEmpty {
+                    chunkText = String(decoding: complete, as: UTF8.self)
+                }
             }
         }
         lock.unlock()
@@ -282,7 +292,9 @@ private final class StreamSessionManager: NSObject, URLSessionDataDelegate, @unc
                 entry.finished = true
                 shouldEmit = true
                 if !cancelled && error == nil && !entry.carry.isEmpty {
-                    trailingText = String(decoding: entry.carry, as: UTF8.self)
+                    trailingText = entry.encodeBase64
+                        ? Data(entry.carry).base64EncodedString()
+                        : String(decoding: entry.carry, as: UTF8.self)
                     entry.carry.removeAll()
                 }
             }
@@ -330,15 +342,137 @@ public class UnboundBridgePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "abortStream", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "vaultInfo", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "vaultSet", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "vaultCopy", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "vaultGet", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "vaultDelete", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "vaultListKeys", returnType: CAPPluginReturnPromise),
     ]
 
     private let keychainService = "app.unbound.story.vault"
+    private let vaultRefPrefix = "__UB_VAULT_REF__"
+    private let vaultRefSuffix = "__"
     private var exportCoordinator: ExportPickerCoordinator?
     private lazy var streamManager = StreamSessionManager { [weak self] eventName, data in
         self?.notifyListeners(eventName, data: data)
+    }
+
+    private func normalizeOrigin(_ urlOrOrigin: String?) -> String? {
+        guard let raw = urlOrOrigin?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let url = URL(string: raw) else {
+            return nil
+        }
+        return normalizeOrigin(url)
+    }
+
+    private func normalizeOrigin(_ url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host?.lowercased(),
+              !host.isEmpty else {
+            return nil
+        }
+        if let port = url.port {
+            let isDefault = (scheme == "http" && port == 80) || (scheme == "https" && port == 443)
+            return isDefault ? "\(scheme)://\(host)" : "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
+    }
+
+    private func encodeVaultRecord(value: String, allowedOrigin: String?) -> String {
+        var obj: [String: Any] = ["v": 1, "s": value]
+        if let norm = normalizeOrigin(allowedOrigin) {
+            obj["o"] = norm
+        } else {
+            obj["o"] = NSNull()
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: []),
+              let str = String(data: data, encoding: .utf8) else {
+            return value
+        }
+        return str
+    }
+
+    private func decodeVaultRecord(_ raw: String) -> (value: String, allowedOrigin: String?) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("{"), trimmed.hasSuffix("}"),
+           let data = trimmed.data(using: .utf8),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           (obj["v"] as? Int) == 1,
+           let secret = obj["s"] as? String {
+            let origin = normalizeOrigin(obj["o"] as? String)
+            return (secret, origin)
+        }
+        return (raw, nil)
+    }
+
+    private func readRawSecret(key: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: key,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecSuccess, let data = item as? Data {
+            return String(decoding: data, as: UTF8.self)
+        }
+        return nil
+    }
+
+    private func writeRawSecret(key: String, raw: String) -> OSStatus {
+        let data = Data(raw.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: key,
+        ]
+        let update = [kSecValueData as String: data] as CFDictionary
+        let updateStatus = SecItemUpdate(query as CFDictionary, update)
+        if updateStatus == errSecSuccess {
+            return errSecSuccess
+        }
+        guard updateStatus == errSecItemNotFound else {
+            return updateStatus
+        }
+        var addQuery = query
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(addQuery as CFDictionary, nil)
+    }
+
+    private func isAuthHeaderName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower == "authorization" || lower == "x-goog-api-key" || lower == "x-api-key"
+    }
+
+    private func resolveHeaderVaultRefs(headerName: String, headerValue: String, targetUrl: URL) -> Result<String, String> {
+        guard isAuthHeaderName(headerName), headerValue.contains(vaultRefPrefix) else {
+            return .success(headerValue)
+        }
+        guard let regex = try? NSRegularExpression(pattern: "__UB_VAULT_REF__([A-Za-z0-9_.:-]+)__") else {
+            return .success(headerValue)
+        }
+        let targetOrigin = normalizeOrigin(targetUrl)
+        let nsStr = headerValue as NSString
+        let matches = regex.matches(in: headerValue, range: NSRange(location: 0, length: nsStr.length))
+        var result = headerValue
+        for match in matches.reversed() {
+            let slot = nsStr.substring(with: match.range(at: 1))
+            guard let raw = readRawSecret(key: slot) else {
+                return .failure("Blocked: unknown credential reference")
+            }
+            let record = decodeVaultRecord(raw)
+            if let allowed = record.allowedOrigin, !allowed.isEmpty, allowed != targetOrigin {
+                return .failure("Blocked: credential origin mismatch")
+            }
+            if let swiftRange = Range(match.range, in: result) {
+                result.replaceSubrange(swiftRange, with: record.value)
+            }
+        }
+        return .success(result)
     }
 
     deinit {
@@ -398,6 +532,8 @@ public class UnboundBridgePlugin: CAPPlugin, CAPBridgedPlugin {
         let method = (call.getString("method") ?? "GET").uppercased()
         let headers = call.getObject("headers") ?? [:]
         let body = call.getString("body")
+        let requestBase64 = (call.getString("requestEncoding") ?? "utf8").lowercased() == "base64"
+        let encodeBase64 = (call.getString("responseEncoding") ?? "utf8").lowercased() == "base64"
         let timeoutMs = call.getDouble("timeoutMs") ?? 300_000
 
         var request = URLRequest(url: url)
@@ -412,17 +548,31 @@ public class UnboundBridgePlugin: CAPPlugin, CAPBridgedPlugin {
                 if key.caseInsensitiveCompare("Accept-Encoding") == .orderedSame {
                     hasAcceptEncoding = true
                 }
-                request.setValue(str, forHTTPHeaderField: key)
+                switch resolveHeaderVaultRefs(headerName: key, headerValue: str, targetUrl: url) {
+                case .success(let resolved):
+                    request.setValue(resolved, forHTTPHeaderField: key)
+                case .failure(let message):
+                    call.reject(message)
+                    return
+                }
             }
         }
         if !hasAcceptEncoding {
             request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         }
         if let body, method != "GET", method != "HEAD" {
-            request.httpBody = Data(body.utf8)
+            if requestBase64 {
+                guard let decoded = Data(base64Encoded: body, options: .ignoreUnknownCharacters) else {
+                    call.reject("Invalid base64 request body")
+                    return
+                }
+                request.httpBody = decoded
+            } else {
+                request.httpBody = Data(body.utf8)
+            }
         }
 
-        if streamManager.start(streamId: streamId, request: request) {
+        if streamManager.start(streamId: streamId, request: request, encodeBase64: encodeBase64) {
             call.resolve(["streamId": streamId])
         } else {
             call.reject("Duplicate stream")
@@ -451,34 +601,42 @@ public class UnboundBridgePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("Missing key or value")
             return
         }
-
-        let data = Data(value.utf8)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: key,
-        ]
-
-        let update = [kSecValueData as String: data] as CFDictionary
-        let updateStatus = SecItemUpdate(query as CFDictionary, update)
-        if updateStatus == errSecSuccess {
-            call.resolve()
-            return
-        }
-        guard updateStatus == errSecItemNotFound else {
-            call.reject("Keychain update failed: \(updateStatus)")
-            return
-        }
-
-        var addQuery = query
-        addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-
-        let status = SecItemAdd(addQuery as CFDictionary, nil)
+        let allowedOrigin = call.getString("allowedOrigin")
+        let status = writeRawSecret(key: key, raw: encodeVaultRecord(value: value, allowedOrigin: allowedOrigin))
         if status == errSecSuccess {
             call.resolve()
         } else {
             call.reject("Keychain write failed: \(status)")
+        }
+    }
+
+    @objc func vaultCopy(_ call: CAPPluginCall) {
+        guard let fromKey = call.getString("fromKey"), !fromKey.isEmpty,
+              let toKey = call.getString("toKey"), !toKey.isEmpty else {
+            call.reject("Missing fromKey or toKey")
+            return
+        }
+        guard let raw = readRawSecret(key: fromKey) else {
+            call.resolve(["copied": false])
+            return
+        }
+        let record = decodeVaultRecord(raw)
+        let reqOrigin = normalizeOrigin(call.getString("allowedOrigin"))
+        let effectiveOrigin: String?
+        if let existingOrigin = record.allowedOrigin, !existingOrigin.isEmpty {
+            if let req = reqOrigin, req != existingOrigin {
+                call.reject("Blocked: cannot rebind credential origin")
+                return
+            }
+            effectiveOrigin = existingOrigin
+        } else {
+            effectiveOrigin = reqOrigin
+        }
+        let status = writeRawSecret(key: toKey, raw: encodeVaultRecord(value: record.value, allowedOrigin: effectiveOrigin))
+        if status == errSecSuccess {
+            call.resolve(["copied": true])
+        } else {
+            call.reject("Keychain copy failed: \(status)")
         }
     }
 
@@ -487,23 +645,11 @@ public class UnboundBridgePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("Missing key")
             return
         }
-
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: key,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound {
-            call.resolve(["value": NSNull()])
-        } else if status == errSecSuccess, let data = item as? Data {
-            call.resolve(["value": String(decoding: data, as: UTF8.self)])
+        // Verify entry exists in Keychain; NEVER return plaintext to JS!
+        if readRawSecret(key: key) != nil {
+            call.resolve(["value": "\(vaultRefPrefix)\(key)\(vaultRefSuffix)"])
         } else {
-            call.reject("Keychain read failed: \(status)")
+            call.resolve(["value": NSNull()])
         }
     }
 

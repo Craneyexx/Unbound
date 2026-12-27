@@ -20,7 +20,7 @@ test.describe('Pre-release Audit Regressions', () => {
 
     await page.goto('/');
     await page.getByTestId('tab-settings').click();
-    await page.getByTestId('settings-routes').click();
+    await page.getByTestId('settings-go-workshop-compass').click();
     await page.getByTestId('route-add').click();
     await page.getByTestId('input-endpoint-url').fill('https://offline-audit.invalid/v1');
     await page.getByTestId('input-model-name').fill('audit-chat');
@@ -76,7 +76,7 @@ test.describe('Pre-release Audit Regressions', () => {
 
     await page.goto('/');
     await page.getByTestId('tab-settings').click();
-    await page.getByTestId('settings-routes').click();
+    await page.getByTestId('settings-go-workshop-compass').click();
     await page.getByTestId('route-add').click();
     await page.getByTestId('input-endpoint-url').fill('https://offline-audit.invalid/v1');
     await page.getByTestId('input-model-name').fill('audit-chat');
@@ -90,7 +90,7 @@ test.describe('Pre-release Audit Regressions', () => {
     await expect(card).toBeVisible({ timeout: 15000 });
     const iframe = card.locator('iframe');
     await expect(iframe).toHaveAttribute('referrerpolicy', 'no-referrer');
-    await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts');
+    await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin');
 
     const frame = page.frameLocator('[data-testid="sandboxed-html-card"] iframe');
     await expect(frame.locator('#csp')).toHaveText('blocked', { timeout: 10000 });
@@ -134,7 +134,7 @@ test.describe('Pre-release Audit Regressions', () => {
 
     await page.goto('/');
     await page.getByTestId('tab-settings').click();
-    await page.getByTestId('settings-routes').click();
+    await page.getByTestId('settings-go-workshop-compass').click();
     await page.getByTestId('route-add').click();
 
     // B1: custom URL must be preserved when toggling provider
@@ -157,9 +157,12 @@ test.describe('Pre-release Audit Regressions', () => {
     await expect(page.getByText('沈青崖穿着青色长衫推门走进来。')).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(/思考过程（\d+ 字）/)).toBeVisible();
 
-    // C1: Fate dice fortune slider & mode switch
-    await page.getByTestId('mode-badge').click();
-    await page.getByTestId('toggle-fate-dice').click();
+    // C1: Fate dice fortune slider & mode switch (default-on since Stage 7A)
+    await page.getByTestId('mode-badge').or(page.getByTestId('fate-outcome-badge')).click();
+    const fateToggle = page.getByTestId('toggle-fate-dice');
+    if (!(await fateToggle.isChecked())) {
+      await fateToggle.click();
+    }
     await expect(page.getByTestId('fate-fortune-val')).toHaveText('5');
     await page.getByTestId('btn-fate-fortune-inc').click();
     await expect(page.getByTestId('fate-fortune-val')).toHaveText('6');

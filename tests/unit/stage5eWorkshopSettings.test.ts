@@ -82,19 +82,31 @@ describe('Stage 5E AppPreferencesStore (Cinema & Tavern Compat Defaults)', () =>
     expect(loadedCinema.imageProfileId).toBe('img-route-a');
 
     await store.saveTavernCompat({
+      ...DEFAULT_TAVERN_COMPAT_PREFERENCES,
+      activePresetId: 'preset_custom',
       defaultPureTavernMode: true,
       defaultCanonRecall: false,
       defaultMemoryLedger: true,
       defaultCastDossier: false,
       defaultFateDice: true,
+      defaultFateMode: 'aiRealismOnly',
+      defaultFateIntensity: 'turbulent',
     });
     const loadedCompat = await store.loadTavernCompat();
     expect(loadedCompat).toEqual({
+      activePresetId: 'preset_custom',
       defaultPureTavernMode: true,
       defaultCanonRecall: false,
       defaultMemoryLedger: true,
       defaultCastDossier: false,
       defaultFateDice: true,
+      defaultFateMode: 'aiRealismOnly',
+      defaultFateIntensity: 'turbulent',
+      defaultFateDecisionEnabled: false,
+      defaultFateDecisionProfileId: null,
+      defaultFateDecisionModel: 'gemini-decision-2',
+      contextTokenBudget: null,
+      openingCurtainEnabled: true,
     });
 
     expect(normalizeTavernCompatPreferences(null)).toEqual(DEFAULT_TAVERN_COMPAT_PREFERENCES);

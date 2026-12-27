@@ -114,7 +114,26 @@ export const ThemeProvider: React.FC<{
       styleEl.id = CUSTOM_STYLE_ELEMENT_ID;
       document.head.appendChild(styleEl);
     }
-    styleEl.textContent = themeLoadsResources(tokens.customCss) ? '' : tokens.customCss;
+    const safeCustomCss = themeLoadsResources(tokens.customCss) ? '' : tokens.customCss;
+    styleEl.textContent = safeCustomCss;
+    // Always keep user/theme custom CSS at the very end of <head> so beauty packs naturally win
+    // over lazy-loaded component stylesheets without requiring `!important`.
+    if (styleEl.parentElement === document.head && document.head.lastElementChild !== styleEl) {
+      document.head.appendChild(styleEl);
+    }
+    if (!safeCustomCss.trim() || typeof MutationObserver === 'undefined') return;
+    let reappending = false;
+    const observer = new MutationObserver(() => {
+      if (reappending) return;
+      const el = document.getElementById(CUSTOM_STYLE_ELEMENT_ID);
+      if (el && el.parentElement === document.head && document.head.lastElementChild !== el) {
+        reappending = true;
+        document.head.appendChild(el);
+        reappending = false;
+      }
+    });
+    observer.observe(document.head, { childList: true });
+    return () => observer.disconnect();
   }, [tokens]);
 
   const setPresetId = useCallback((presetId: BuiltinThemeId) => {

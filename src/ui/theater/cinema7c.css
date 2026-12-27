@@ -1,0 +1,581 @@
+/* Stage 7C: Visual Anchor, Multi-Style Presets, Directed Retake, Inline [img: ...] Cards, Group Round & TTS.
+ * Written with explicit colors and standard viewport units for WebView 91 & iOS 16.6+ parity. */
+
+.ub-7c-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.ub-7c-stack > .ub-cin-actions {
+  position: sticky;
+  bottom: -28px;
+  z-index: 4;
+  margin: 4px -20px -28px;
+  padding: 12px 20px 28px;
+  background: var(--ub-bg-elevated);
+  border-top: 1px solid var(--ub-border-subtle);
+  box-shadow: 0 -6px 18px rgba(24, 20, 16, 0.06);
+}
+
+[data-theme='ink-night'] .ub-7c-stack > .ub-cin-actions {
+  box-shadow: 0 -8px 22px rgba(0, 0, 0, 0.42);
+}
+
+.ub-7c-card {
+  border: 1px solid var(--ub-border-subtle);
+  border-radius: var(--ub-radius-card);
+  background: var(--ub-bg-surface);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  box-shadow: 0 1px 0 rgba(255, 253, 248, 0.55) inset;
+}
+
+[data-theme='ink-night'] .ub-7c-card {
+  box-shadow: 0 1px 0 rgba(212, 176, 106, 0.12) inset;
+}
+
+.ub-7c-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ub-7c-heading {
+  font: 600 15px/1.4 var(--ub-font-serif, var(--ub-font-reading));
+  color: var(--ub-text-primary);
+  margin: 0;
+}
+
+.ub-7c-kicker {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ub-accent-primary);
+}
+
+.ub-7c-muted {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ub-text-secondary);
+  margin: 0;
+}
+
+.ub-7c-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ub-accent-primary);
+  background: var(--ub-accent-primary-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.ub-7c-pill.is-warm {
+  color: var(--ub-seal, #bd4738);
+  background: rgba(189, 71, 56, 0.12);
+}
+
+[data-theme='ink-night'] .ub-7c-pill.is-warm {
+  color: #f0a08d;
+  background: rgba(240, 160, 141, 0.16);
+}
+
+/* Style Preset Grid & Compact Swatch Strip */
+.ub-7c-style-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (min-width: 640px) {
+  .ub-7c-style-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.ub-7c-style-tile {
+  appearance: none;
+  border: 1px solid var(--ub-border-subtle);
+  border-radius: 13px;
+  background: var(--ub-bg-elevated);
+  padding: 11px 12px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 78px;
+  cursor: pointer;
+  color: var(--ub-text-primary);
+  transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.ub-7c-style-tile:active {
+  transform: scale(0.98);
+}
+
+.ub-7c-style-tile[aria-pressed='true'] {
+  border-color: var(--ub-accent-primary);
+  background: var(--ub-accent-primary-soft);
+}
+
+.ub-7c-style-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ub-7c-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 7px;
+  flex: none;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.ub-7c-style-tile strong {
+  font-size: 13.5px;
+  font-weight: 620;
+  line-height: 1.3;
+  color: var(--ub-text-primary);
+}
+
+.ub-7c-style-tile small {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ub-text-secondary);
+}
+
+.ub-7c-style-strip {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 2px 1px 6px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ub-7c-style-chip {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--ub-border-subtle);
+  background: var(--ub-bg-surface);
+  color: var(--ub-text-primary);
+  font-size: 12.5px;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.ub-7c-style-chip[aria-pressed='true'] {
+  border-color: var(--ub-accent-primary);
+  background: var(--ub-accent-primary-soft);
+  color: var(--ub-accent-primary);
+  font-weight: 650;
+}
+
+.ub-7c-swatch-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+
+/* Layered Visual Anchor Sheet */
+.ub-7c-sheet-item {
+  border: 1px solid var(--ub-border-subtle);
+  border-radius: 14px;
+  background: var(--ub-bg-elevated);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ub-7c-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ub-7c-sheet-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 650 15px/1.35 var(--ub-font-serif, var(--ub-font-reading));
+  color: var(--ub-text-primary);
+}
+
+.ub-7c-fp {
+  font: 500 11px/1.3 var(--ub-font-mono);
+  color: var(--ub-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ub-7c-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--ub-text-secondary);
+}
+
+.ub-7c-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  font-size: 13px;
+  color: var(--ub-text-primary);
+  cursor: pointer;
+}
+
+.ub-7c-check input[type='checkbox'] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 36px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--ub-border-strong);
+  background: var(--ub-bg-subtle);
+  padding: 2px;
+  margin: 0;
+  flex: none;
+  cursor: pointer;
+}
+
+.ub-7c-check input[type='checkbox']::before {
+  content: '';
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ub-text-secondary);
+  transition: transform 160ms ease;
+}
+
+.ub-7c-check input[type='checkbox']:checked {
+  border-color: var(--ub-accent-primary);
+  background: var(--ub-accent-primary);
+}
+
+.ub-7c-check input[type='checkbox']:checked::before {
+  transform: translateX(14px);
+  background: var(--ub-on-accent);
+}
+
+/* Directed Retake Action Chips */
+.ub-7c-retake-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ub-7c-retake-mode {
+  appearance: none;
+  border: 1px solid var(--ub-border-subtle);
+  border-radius: 11px;
+  background: var(--ub-bg-surface);
+  color: var(--ub-text-primary);
+  padding: 9px 11px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+  min-height: 54px;
+}
+
+.ub-7c-retake-mode[aria-pressed='true'] {
+  border-color: var(--ub-accent-primary);
+  background: var(--ub-accent-primary-soft);
+}
+
+.ub-7c-retake-mode strong {
+  font-size: 13px;
+  font-weight: 620;
+}
+
+.ub-7c-retake-mode small {
+  font-size: 11px;
+  line-height: 1.38;
+  color: var(--ub-text-secondary);
+}
+
+/* Inline [img: ...] Director Prompt Card inside StageText */
+.ub-img-tag-card {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--ub-border-subtle);
+  background: var(--ub-bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 2px 10px rgba(24, 20, 16, 0.04);
+}
+
+[data-theme='ink-night'] .ub-img-tag-card {
+  background: rgba(23, 27, 32, 0.9);
+  border-color: rgba(212, 176, 106, 0.16);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+.ub-img-tag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ub-img-tag-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 620;
+  color: var(--ub-accent-primary);
+  letter-spacing: 0.03em;
+}
+
+.ub-img-tag-prompt {
+  margin: 0;
+  font: 400 13.5px/1.6 var(--ub-font-reading);
+  color: var(--ub-text-secondary);
+}
+
+.ub-img-tag-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ub-img-tag-anchors {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+/* Group Round Roster & Active Progress Banner */
+.ub-7c-roster-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--ub-border-subtle);
+  background: var(--ub-bg-elevated);
+}
+
+.ub-7c-roster-item.is-selected {
+  border-color: var(--ub-accent-primary);
+  background: var(--ub-accent-primary-soft);
+}
+
+.ub-7c-roster-pick {
+  appearance: none;
+  border: 0;
+  background: none;
+  color: var(--ub-text-primary);
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  min-height: 36px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ub-7c-order-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--ub-bg-subtle);
+  color: var(--ub-text-secondary);
+  flex: none;
+}
+
+.ub-7c-roster-item.is-selected .ub-7c-order-badge {
+  background: var(--ub-accent-primary);
+  color: var(--ub-on-accent);
+}
+
+.ub-7c-move-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ub-7c-move-btns button {
+  appearance: none;
+  border: 1px solid var(--ub-border-subtle);
+  background: var(--ub-bg-surface);
+  color: var(--ub-text-secondary);
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ub-7c-move-btns button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ub-group-round-banner {
+  margin: 0 auto 8px;
+  max-width: 780px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ub-accent-primary);
+  background: var(--ub-accent-primary-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ub-group-round-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ub-text-primary);
+}
+
+.ub-group-round-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Turn TTS button state */
+.st-icon.is-tts-active {
+  color: var(--ub-accent-primary);
+  background: var(--ub-accent-primary-soft);
+}
+
+.ub-tts-speed-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ub-tts-speed-row input[type='range'] {
+  flex: 1;
+  min-height: 34px;
+}
+
+.ub-tts-voice-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.ub-tts-voice-chip,
+.prefs .ub-tts-voice-chip {
+  appearance: none;
+  border: 1px solid var(--ub-border-subtle);
+  background: var(--ub-bg-elevated);
+  color: var(--ub-text-secondary);
+  border-radius: 999px;
+  padding: 6px 11px;
+  min-height: 32px;
+  font-size: 12px;
+  font-weight: 540;
+  line-height: 1.25;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.ub-tts-voice-chip[aria-pressed='true'],
+.prefs .ub-tts-voice-chip[aria-pressed='true'] {
+  border-color: var(--ub-accent-primary);
+  background: var(--ub-accent-primary-soft);
+  color: var(--ub-accent-primary);
+  font-weight: 650;
+}
+
+/* Progressive disclosure fold & expandable style grid toggle */
+.ub-7c-fold {
+  border-top: 1px dashed var(--ub-border-subtle);
+  padding-top: 8px;
+}
+
+.ub-7c-fold-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  min-height: 30px;
+  font: 600 13px/1.3 var(--ub-font-ui);
+  color: var(--ub-text-primary);
+}
+
+.ub-7c-fold-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ub-7c-fold-summary small {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ub-text-muted);
+}
+
+.ub-7c-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+}
+
+.ub-7c-expand-styles-btn {
+  appearance: none;
+  align-self: center;
+  border: 1px dashed var(--ub-border-strong);
+  background: var(--ub-bg-elevated);
+  color: var(--ub-text-secondary);
+  border-radius: 999px;
+  min-height: 34px;
+  padding: 0 16px;
+  font: 560 12.5px/1 var(--ub-font-ui);
+  cursor: pointer;
+}

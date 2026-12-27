@@ -27,8 +27,14 @@
   align-items: start;
   padding: 14px 16px;
   border-radius: var(--ub-radius-control);
-  background: var(--ub-bg-elevated);
+  background-color: var(--ub-bg-elevated);
+  background-image: linear-gradient(
+    138deg,
+    var(--ub-paper-wash-start, rgba(255, 254, 250, 0.96)) 0%,
+    var(--ub-paper-wash-end, rgba(243, 236, 222, 0.2)) 100%
+  );
   border: var(--wk-line);
+  box-shadow: inset 0 0.75px 0 var(--ub-specular-top);
 }
 .wk-entry .wk-item-text {
   gap: 5px;

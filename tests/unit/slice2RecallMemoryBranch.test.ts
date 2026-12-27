@@ -350,5 +350,48 @@ describe('Slice 2: Spoiler-Safe Dual-Hop Recall, Branch Memory Ledger & Branch G
     const pureJoined = purePrompt.messages.map((m) => m.content).join('\n');
     expect(pureJoined).not.toContain('<UB_MEMORY_V1>');
     expect(pureJoined).not.toContain('本分支当前已核实事实');
+
+    // Non-pure prompt WITH structured Continuity Ledger skips duplicate current-facts block from memoryLedger
+    const dedupPrompt = assembleTheaterPrompt({
+      preset: DEFAULT_UNBOUND_PRESET,
+      worldBooks: [],
+      regexScripts: [],
+      history: parent.messages,
+      memoryLedger: parentLedger,
+      continuityLedger: {
+        facts: [
+          {
+            id: 'cf_dedup',
+            kind: 'establishedFact',
+            subject: '铜钥匙',
+            detail: '当前由月保管。',
+            locked: true,
+            turnSequence: 1,
+            effectiveTurnIndex: 1,
+            updatedAt: 1,
+          },
+        ],
+        history: [],
+        stateAnchor: {
+          effectiveTurnIndex: 1,
+          currentTime: '',
+          currentLocation: '',
+          presentCharacters: [],
+          keyItems: ['铜钥匙'],
+          visitedLocations: [],
+          metCharacters: [],
+          manuallyEditedFields: [],
+        },
+        anchorHistory: [],
+        contradictions: [],
+      },
+      userName: '你',
+      characterName: '叙事者',
+      localVars: {},
+      globalVars: {},
+    });
+    const dedupJoined = dedupPrompt.messages.map((m) => m.content).join('\n');
+    expect(dedupJoined).toContain('当前由月保管');
+    expect(dedupJoined).not.toContain('本分支当前已核实事实');
   });
 });

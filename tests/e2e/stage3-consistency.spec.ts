@@ -1,10 +1,17 @@
 import { test, expect, type Page } from '@playwright/test';
 import { lore, bankText, character, textBook } from '../workshop/fixtures.mjs';
+import { clickMainTab } from './navHelper.js';
 test.use({ viewport: { width: 390, height: 844 } });
 
 function controls(page: Page) {
   const by = (s: string) => page.getByTestId(s);
-  const tap = (s: string) => by(s).click();
+  const tap = async (s: string) => {
+    if (s.startsWith('tab-')) {
+      await clickMainTab(page, s);
+      return;
+    }
+    await by(s).click();
+  };
   const fill = (s: string, v: string) => by(s).fill(v);
   const close = () => by('close-workshop-sheet').last().click();
   const json = async (id: string, v: unknown) => {
@@ -20,7 +27,7 @@ function controls(page: Page) {
 async function snapshot(page: Page) {
   const { tap } = controls(page);
   await tap('tab-settings');
-  await page.getByTestId('settings-archive').click();
+  await page.getByTestId('settings-vault-archive').click();
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     tap('btn-export-archive-json'),
@@ -32,7 +39,15 @@ async function withRoute(page: Page) {
   const { tap, fill, by } = controls(page);
   const sent: string[] = [];
   await page.route('**/__dev_proxy*', async (route) => {
-    sent.push(route.request().postData()!);
+    const raw = route.request().postData() || '';
+    if (raw.includes('统一幕后场记总管')) {
+      await route.fulfill({
+        contentType: 'text/event-stream',
+        body: 'data: {"choices":[{"delta":{"content":"{\\"dialogueSpeakers\\":{}}"}}]}\n\ndata: [DONE]\n\n',
+      });
+      return;
+    }
+    sent.push(raw);
     await route.fulfill({
       contentType: 'text/event-stream',
       body: 'data: {"choices":[{"delta":{"content":"潮水渐平。"}}]}\n\ndata: [DONE]\n\n',
@@ -40,7 +55,7 @@ async function withRoute(page: Page) {
   });
   await page.goto('/');
   await tap('tab-settings');
-  await page.getByTestId('settings-routes').click();
+  await page.getByTestId('settings-go-workshop-compass').click();
   await page.getByTestId('route-add').click();
   await fill('input-endpoint-url', 'https://stage3.invalid/v1');
   await fill('input-model-name', 'local');
@@ -64,12 +79,12 @@ test('stage3 changing an opening switches only the variables still owned by it',
   await tap('greeting-1');
   await tap('open-card-greeting');
   await expect(by('theater-stage')).toContainText('西行');
-  await page.getByRole('button', { name: '下一候选' }).click();
+  await tap('btn-stage-greeting-next');
   await expect(by('theater-stage')).toContainText('东风');
   expect((await snapshot(page)).sessions[0].localVars).toEqual({ 方向: '东' });
   await page.reload();
   await tap('tab-theater');
-  await page.getByRole('button', { name: '下一候选' }).click();
+  await tap('btn-stage-greeting-next');
   await expect(by('theater-stage')).toContainText('西行');
   expect((await snapshot(page)).sessions[0].localVars).toEqual({ 方向: '西', 颜色: '青' });
 });
@@ -106,7 +121,7 @@ test('stage3 archive transfer preserves committed regex order, data scope, and n
     const c = controls(copy);
     await copy.goto(page.url());
     await c.tap('tab-settings');
-    await copy.getByTestId('settings-archive').click();
+    await copy.getByTestId('settings-vault-archive').click();
     await c
       .by('input-import-archive')
       .setInputFiles({

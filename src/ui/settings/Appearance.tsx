@@ -9,15 +9,14 @@ import {
 } from '@core/theme/stThemeImport.js';
 import { CopyButton } from '@ui/components/CopyButton.js';
 import { exportFile } from '@ui/components/exportFile.js';
-import { FolioSwitch } from '@ui/components/primitives/index.js';
-import { tactile, useFeedback } from '@ui/feedback/tactileFeedback.js';
+import { tactile } from '@ui/feedback/tactileFeedback.js';
 import { Ink, PaperSample, SettingsSheet } from './SettingsTools.js';
 
 const accents = [
-  ['松烟墨', '#24352E', '#7BA89C'],
-  ['靛青墨', '#1A2736', '#8DB4DC'],
-  ['鎏金', '#8A6420', '#D4B06A'],
-  ['朱印', '#B53E2F', '#D96452'],
+  ['冷玉', '#1F6B57', '#7ED1B2'],
+  ['天青', '#185B94', '#72C2FF'],
+  ['鎏金', '#9A681E', '#D9A95B'],
+  ['朱砂', '#BD4738', '#E06B58'],
 ] as const;
 
 export function Appearance() {
@@ -31,7 +30,6 @@ export function Appearance() {
     source,
     persistenceProblem,
   } = useTheme();
-  const { prefs: feedbackPrefs, updatePrefs: updateFeedbackPrefs } = useFeedback();
   const [notice, report] = useState('');
   const [reset, setReset] = useState(false);
   const [format, setFormat] = useState<'native' | 'st'>('native');
@@ -49,6 +47,7 @@ export function Appearance() {
     format === 'native'
       ? exportUnboundThemeJson('未完主题-' + tokens.name, presetId, tokens, source)
       : exportTavernThemeJson(tokens, source);
+
   async function load(file: File) {
     setBusy(true);
     const themeAtStart = document.documentElement.dataset.theme;
@@ -73,6 +72,7 @@ export function Appearance() {
       setBusy(false);
     }
   }
+
   async function save() {
     setBusy(true);
     try {
@@ -92,27 +92,45 @@ export function Appearance() {
   return (
     <>
       <PaperSample />
-      <fieldset disabled={busy} className="pref-groups">
+      <fieldset disabled={busy} className="pref-groups" data-testid="appearance-settings-section">
         <div className="pref-plates" data-dark={dark} role="group" aria-label="三套纸墨外观">
           {BUILTIN_THEME_ORDER.map((id) => {
             const swatch = BUILTIN_THEMES[id];
+            const selected = presetId === id;
+            const glyph = id === 'paper' ? '温纸' : id === 'clear' ? '雪笺' : '玄墨';
             return (
               <button
                 key={id}
+                type="button"
+                className={`pref-plate-card ${selected ? 'is-selected' : ''}`}
                 data-testid={id === 'ink-night' ? 'btn-theme-ink' : 'btn-theme-' + id}
-                aria-pressed={presetId === id}
+                aria-pressed={selected}
                 onClick={() => {
-                  tactile.select();
+                  tactile.jadeChime();
                   setPresetId(id);
                   report('');
                 }}
-                style={{ background: swatch.bgCanvas, color: swatch.textPrimary }}
               >
-                <span style={{ background: swatch.accentPrimary, color: swatch.onAccentPrimary }}>
-                  {presetId === id && <Ink name="check" size={15} />}
-                </span>
-                <strong>{swatch.name}</strong>
-                <small>{swatch.subtitle.split(' · ')[0]}</small>
+                <div
+                  className="pref-plate-sheet"
+                  style={{
+                    background: swatch.bgCanvas,
+                    color: swatch.textPrimary,
+                    borderColor: selected ? swatch.accentPrimary : swatch.borderStrong,
+                  }}
+                >
+                  <span className="pref-plate-glyph">{glyph}</span>
+                  <span
+                    className="pref-plate-seal"
+                    style={{ background: swatch.accentPrimary, color: swatch.onAccentPrimary }}
+                  >
+                    {selected && <Ink name="check" size={12} />}
+                  </span>
+                </div>
+                <div className="pref-plate-meta">
+                  <strong>{swatch.name}</strong>
+                  <small>{swatch.subtitle.split(' · ')[0]}</small>
+                </div>
               </button>
             );
           })}
@@ -145,71 +163,40 @@ export function Appearance() {
               })}
             </div>
           </div>
-          <label className="pref-slider">
-            剧场字号
-            <input
-              type="range"
-              className="ub-app-range"
-              min={14}
-              max={26}
-              value={tokens.readingFontSizePx}
-              data-testid="settings-font"
-              onChange={(e) => updateOverrides({ readingFontSizePx: Number(e.target.value) })}
-            />
-            <span>{tokens.readingFontSizePx} px</span>
-          </label>
-          <label className="pref-slider">
-            卡片圆角
-            <input
-              type="range"
-              className="ub-app-range"
-              min={0}
-              max={24}
-              value={tokens.radiusCardPx}
-              data-testid="settings-radius"
-              onChange={(e) => updateOverrides({ radiusCardPx: Number(e.target.value) })}
-            />
-            <span>{tokens.radiusCardPx} px</span>
-          </label>
-          <p className="ub-muted">阅读器的纸色与排版在「阅读默认」中独立设置。</p>
-        </div>
-
-        <div className="pref-card pref-stack" data-testid="feedback-settings-section">
-          <div className="pref-split">
-            <h3>触感与拟物微音效</h3>
-            <button
-              type="button"
-              className="pref-quiet"
-              data-testid="btn-preview-foley"
-              onClick={() => tactile.impact(0.68)}
-            >
-              <Ink name="volume" size={16} />
-              试听轻音
-            </button>
-          </div>
-          <div className="pref-switch-list">
-            <FolioSwitch
-              checked={feedbackPrefs.hapticsEnabled}
-              onChange={(next) => updateFeedbackPrefs({ hapticsEnabled: next })}
-              label="触感反馈"
-              description="切换页签、开关与器物交互时调用本机线性马达轻震。"
-              testId="switch-haptics"
-            />
-            <FolioSwitch
-              checked={feedbackPrefs.soundEnabled}
-              onChange={(next) => updateFeedbackPrefs({ soundEnabled: next })}
-              label="拟物微音效"
-              description="程序化合成纸页轻触与木石微响，离线零体积，尊重系统静音。"
-              testId="switch-sound"
-            />
-            <FolioSwitch
-              checked={feedbackPrefs.reducedMotion}
-              onChange={(next) => updateFeedbackPrefs({ reducedMotion: next })}
-              label="减少动态效果"
-              description="简化弹簧滑移与器物过渡，始终保持即点即达。"
-              testId="switch-reduced-motion"
-            />
-          </div>
+          <details className="pref-fold">
+            <summary>界面圆角与默认字号</summary>
+            <div className="pref-fold-body">
+              <label className="pref-slider">
+                默认字号
+                <input
+                  type="range"
+                  className="ub-app-range"
+                  min={14}
+                  max={26}
+                  value={tokens.readingFontSizePx}
+                  data-testid="settings-font"
+                  onChange={(e) => updateOverrides({ readingFontSizePx: Number(e.target.value) })}
+                />
+                <span>{tokens.readingFontSizePx} px</span>
+              </label>
+              <label className="pref-slider">
+                卡片圆角
+                <input
+                  type="range"
+                  className="ub-app-range"
+                  min={0}
+                  max={24}
+                  value={tokens.radiusCardPx}
+                  data-testid="settings-radius"
+                  onChange={(e) => updateOverrides({ radiusCardPx: Number(e.target.value) })}
+                />
+                <span>{tokens.radiusCardPx} px</span>
+              </label>
+              <p className="ub-muted">
+                剧场正文排版可在舞台右上角「舞台排版」微调；阅读器纸色可在「阅读与空间手感」独立设置。
+              </p>
+            </div>
+          </details>
         </div>
 
         <div className="pref-card pref-stack">
@@ -233,59 +220,61 @@ export function Appearance() {
           <p className="ub-muted">
             {themeLoadsResources(tokens.customCss)
               ? '样式含外部资源引用，已保留原文但暂停应用。移除引用后会恢复。'
-              : '修改会立即生效。仅导入可信的本地样式。'}
+              : '修改立即生效且优先级高于默认排版；仅导入可信样式。'}
           </p>
-        </div>
-
-        <div className="pref-card pref-stack">
-          <div className="pref-split">
-            <h3>主题包</h3>
-            <button className="ub-btn" onClick={() => picker.current?.click()}>
-              <Ink name="import" />
-              导入主题
-            </button>
-            <input
-              hidden
-              type="file"
-              accept=".json"
-              ref={picker}
-              data-testid="input-import-theme"
-              onChange={(e) => {
-                const file = e.currentTarget.files?.[0];
-                e.currentTarget.value = '';
-                if (file) void load(file);
-              }}
-            />
-          </div>
-          <div className="ub-row">
-            <select
-              className="ub-select"
-              aria-label="导出主题格式"
-              data-testid="theme-export-format"
-              value={format}
-              onChange={(e) => {
-                setFormat(e.target.value === 'st' ? 'st' : 'native');
-                report('');
-              }}
-            >
-              <option value="native">未完</option>
-              <option value="st">酒馆</option>
-            </select>
-            <button
-              type="button"
-              className="ub-btn"
-              data-testid="btn-export-theme"
-              onClick={save}
-            >
-              导出主题
-            </button>
-            <CopyButton testId="btn-copy-theme" label="复制主题 JSON" value={json} />
-          </div>
-          {notice && (
-            <p role="status" className="pref-note" data-testid="theme-import-result">
-              {notice}
-            </p>
-          )}
+          <details className="pref-fold">
+            <summary>主题包导入与导出（JSON）</summary>
+            <div className="pref-fold-body">
+              <div className="pref-split">
+                <span className="ub-muted">兼容未完与酒馆主题格式</span>
+                <button className="ub-btn" onClick={() => picker.current?.click()}>
+                  <Ink name="import" />
+                  导入主题
+                </button>
+                <input
+                  hidden
+                  type="file"
+                  accept=".json"
+                  ref={picker}
+                  data-testid="input-import-theme"
+                  onChange={(e) => {
+                    const file = e.currentTarget.files?.[0];
+                    e.currentTarget.value = '';
+                    if (file) void load(file);
+                  }}
+                />
+              </div>
+              <div className="pref-theme-pack-row">
+                <select
+                  className="ub-select"
+                  aria-label="导出主题格式"
+                  data-testid="theme-export-format"
+                  value={format}
+                  onChange={(e) => {
+                    setFormat(e.target.value === 'st' ? 'st' : 'native');
+                    report('');
+                  }}
+                >
+                  <option value="native">未完格式</option>
+                  <option value="st">酒馆格式</option>
+                </select>
+                <button
+                  type="button"
+                  className="ub-btn"
+                  data-testid="btn-export-theme"
+                  onClick={save}
+                >
+                  导出主题
+                </button>
+                <CopyButton testId="btn-copy-theme" label="复制 JSON" value={json} />
+              </div>
+              {notice && (
+                <p role="status" className="pref-note" data-testid="theme-import-result">
+                  {notice}
+                </p>
+              )}
+            </div>
+          </details>
         </div>
       </fieldset>
       {persistenceProblem && (

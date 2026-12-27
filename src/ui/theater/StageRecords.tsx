@@ -1,9 +1,14 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PromptChatMessage } from '@core/ai/client.js';
-import type { ModelProfile } from '@core/ai/modelProfiles.js';
+import {
+  resolveFeatureProfiles,
+  type FeatureModelRouting,
+  type ModelProfile,
+} from '@core/ai/modelProfiles.js';
 import type { TheaterSession } from '@core/theater/sessionStore.js';
 import { buildBranchFamilyTree, compareBranches } from '@core/theater/branchGraph.js';
 import {
+  markPendingTurnsLocallySettled,
   projectBranchMemoryState,
   recoverPendingTurnsLocally,
   validateModelMemoryPayload,
@@ -22,7 +27,10 @@ import {
 } from '@core/theater/stageActions.js';
 import { DEFAULT_UNBOUND_PRESET } from '@core/tavern/preset.js';
 import {
+  inspectChatJsonlDependencies,
+  type ChatJsonlDependencyReport,
   type ChatTurnMessage,
+  type ImportedJsonlChat,
   parseChatJsonl,
   serializeChatJsonl,
 } from '@core/tavern/chatJsonl.js';
@@ -71,6 +79,8 @@ function branchLayout(sessions: TheaterSession[], current: string) {
 export function Branches({
   s,
   sessions,
+  activePresetId,
+  dependencyWorkspace,
   save,
   select,
   create,
@@ -78,6 +88,13 @@ export function Branches({
 }: {
   s: TheaterSession | null;
   sessions: TheaterSession[];
+  activePresetId?: string;
+  dependencyWorkspace?: {
+    cards: ReadonlyArray<{ name: string }>;
+    worldBooks: ReadonlyArray<{ name: string }>;
+    presets: ReadonlyArray<{ name: string }>;
+    plugins?: ReadonlyArray<{ name: string }>;
+  };
   save: Save;
   select: (id: string) => void;
   create: () => void;
@@ -85,6 +102,10 @@ export function Branches({
 }) {
   const [diffId, setDiffId] = useState<string>();
   const [notice, setNotice] = useState('');
+  const [precheck, setPrecheck] = useState<{
+    imported: ImportedJsonlChat;
+    report: ChatJsonlDependencyReport;
+  } | null>(null);
   const [title, setTitle] = useState(s?.title || '');
   const { tree, byId, rails, named, indent } = useMemo(
     () => branchLayout(sessions, s?.id ?? ''),
@@ -94,11 +115,13 @@ export function Branches({
   const parent = me?.parentSessionId ? byId.get(me.parentSessionId) : null;
   const [working, setWorking] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pendingDeleteNodeId, setPendingDeleteNodeId] = useState<string | null>(null);
   const importEpoch = useRef(0);
   useLayoutEffect(
     () => () => {
       importEpoch.current++;
       setConfirmDelete(false);
+      setPendingDeleteNodeId(null);
     },
     [s?.id],
   );
@@ -106,13 +129,17 @@ export function Branches({
     importEpoch.current++;
     select(id);
   };
-  const removeCurrent = async () => {
-    if (!s || working) return;
+  const removeById = async (id: string) => {
+    if (working) return;
     setWorking(true);
     setConfirmDelete(false);
+    setPendingDeleteNodeId(null);
     importEpoch.current++;
     try {
-      await remove(s.id);
+      await remove(id);
+      if (id !== s?.id) {
+        setNotice('已删除该存档。');
+      }
     } catch {
       setNotice('删除未完成，请检查本机存储。');
     } finally {
@@ -135,35 +162,58 @@ export function Branches({
   const diff = useMemo(() => (parent && me ? compareBranches(parent, me) : null), [parent, me]);
   const jsonl = () =>
     s ? serializeChatJsonl({ ...s, variables: s.localVars, headerExtra: s.chatHeader }) : '';
+  const commitImported = async (imported: ImportedJsonlChat, ticket: number) => {
+    const now = Date.now(),
+      id = 'session_' + now + '_' + Math.random().toString(36).slice(2);
+    await save({
+      id,
+      title: imported.characterName + '（导入 .jsonl）',
+      userName: imported.userName,
+      characterName: imported.characterName,
+      persona: '',
+      presetId: activePresetId ?? DEFAULT_UNBOUND_PRESET.id,
+      characterCardId: null,
+      worldBookPolicy: 'all',
+      enabledWorldBookIds: [],
+      canon: null,
+      chatHeader: imported.header,
+      messages: imported.messages,
+      localVars: imported.variables,
+      createdAt: now,
+      updatedAt: now,
+    });
+    if (dependencyWorkspace) {
+      const report = inspectChatJsonlDependencies(imported, dependencyWorkspace);
+      if (report.warnings.length > 0 && ticket === importEpoch.current) {
+        setNotice(`已导入，提示：${report.warnings.join('；')}`);
+      }
+    }
+    if (ticket === importEpoch.current) select(id);
+  };
   const load = async (file: File) => {
     const ticket = ++importEpoch.current;
     setWorking(true);
     try {
       const imported = parseChatJsonl(await file.text());
-      const now = Date.now(),
-        id = 'session_' + now + '_' + Math.random().toString(36).slice(2);
-      await save({
-        id,
-        title: imported.characterName + '（导入 .jsonl）',
-        userName: imported.userName,
-        characterName: imported.characterName,
-        persona: '',
-        presetId: DEFAULT_UNBOUND_PRESET.id,
-        characterCardId: null,
-        enabledWorldBookIds: [],
-        canon: null,
-        chatHeader: imported.header,
-        messages: imported.messages,
-        localVars: imported.variables,
-        createdAt: now,
-        updatedAt: now,
-      });
-      if (ticket === importEpoch.current) select(id);
+      await commitImported(imported, ticket);
     } catch {
       if (ticket === importEpoch.current)
         setNotice('导入未完成，原存档未改动。请检查 JSONL 格式及本机空间。');
     } finally {
       if (ticket === importEpoch.current) setWorking(false);
+    }
+  };
+  const precheckFile = async (file: File) => {
+    try {
+      const imported = parseChatJsonl(await file.text());
+      const report = inspectChatJsonlDependencies(
+        imported,
+        dependencyWorkspace ?? { cards: [], worldBooks: [], presets: [] },
+      );
+      setPrecheck({ imported, report });
+      setNotice('');
+    } catch {
+      setNotice('依赖预检失败：请确认 JSONL 格式有效。');
     }
   };
   return (
@@ -241,15 +291,53 @@ export function Branches({
                         : ''}
                     </span>
                   </button>
-                  {item.parentSessionId && byId.has(item.parentSessionId) && (
-                    <button
-                      data-testid="btn-toggle-branch-diff"
-                      className="ub-mini-btn"
-                      onClick={() => setDiffId(diffId === item.id ? undefined : item.id)}
-                    >
-                      {diffId === item.id ? '收起' : '对比父局'}
-                    </button>
-                  )}
+                  <div className="st-tree-actions">
+                    {item.parentSessionId && byId.has(item.parentSessionId) && (
+                      <button
+                        type="button"
+                        data-testid="btn-toggle-branch-diff"
+                        className="ub-mini-btn"
+                        disabled={working}
+                        onClick={() => setDiffId(diffId === item.id ? undefined : item.id)}
+                      >
+                        {diffId === item.id ? '收起' : '对比父局'}
+                      </button>
+                    )}
+                    {pendingDeleteNodeId === item.id ? (
+                      <>
+                        <button
+                          type="button"
+                          className="ub-mini-btn"
+                          disabled={working}
+                          onClick={() => setPendingDeleteNodeId(null)}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          className="ub-mini-btn st-danger"
+                          data-testid={`btn-confirm-delete-node-${item.id}`}
+                          disabled={working}
+                          onClick={() => void removeById(item.id)}
+                        >
+                          确认删除
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="ub-mini-btn st-tree-delete-btn"
+                        data-testid={`btn-delete-node-${item.id}`}
+                        disabled={working}
+                        onClick={() => {
+                          setConfirmDelete(false);
+                          setPendingDeleteNodeId(item.id);
+                        }}
+                      >
+                        删除
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -310,6 +398,21 @@ export function Branches({
               }}
             />
           </label>
+          <label className="ub-btn st-file">
+            依赖预检
+            <input
+              disabled={working}
+              type="file"
+              accept=".jsonl,text/plain,application/json"
+              aria-label="预检 JSONL 依赖"
+              data-testid="input-precheck-jsonl"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void precheckFile(file);
+                e.target.value = '';
+              }}
+            />
+          </label>
           {s && (
             <>
               <button
@@ -327,10 +430,52 @@ export function Branches({
             </>
           )}
         </div>
+        {precheck && (
+          <div className="st-dep-preview" data-testid="jsonl-dependency-preview">
+            <strong>
+              依赖预检：{precheck.imported.characterName} · {precheck.report.messageCount} 条消息 ·{' '}
+              {precheck.report.variableCount} 项变量
+            </strong>
+            {precheck.report.traces.length > 0 ? (
+              <ul className="st-dep-list">
+                {precheck.report.traces.map((t, i) => (
+                  <li key={`${t.kind}_${i}`} className={t.matched ? 'is-matched' : 'is-missing'}>
+                    [{t.matched ? '已就绪' : '缺失'}] {t.name}
+                    {t.detail ? ` — ${t.detail}` : ''}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <small className="ub-muted">未检测到外部角色卡、世界书或预设引用。</small>
+            )}
+            <div className="st-row">
+              <button
+                type="button"
+                className="ub-btn ub-btn-primary"
+                data-testid="btn-confirm-precheck-import"
+                disabled={working}
+                onClick={() => {
+                  const ticket = ++importEpoch.current;
+                  setWorking(true);
+                  void commitImported(precheck.imported, ticket)
+                    .then(() => setPrecheck(null))
+                    .finally(() => {
+                      if (ticket === importEpoch.current) setWorking(false);
+                    });
+                }}
+              >
+                确认导入
+              </button>
+              <button type="button" className="ub-btn" onClick={() => setPrecheck(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        )}
       </div>
       {s && (
-        <details>
-          <summary>管理当前存档</summary>
+        <div className="st-manage-session-card" data-testid="session-manage-section">
+          <h3 className="st-caption">管理当前存档</h3>
           <div className="st-row">
             <input
               className="ub-input st-grow"
@@ -340,14 +485,18 @@ export function Branches({
               onChange={(e) => setTitle(e.target.value)}
             />
             <button
+              type="button"
               className="ub-btn"
               disabled={working || !title.trim() || title.trim() === s.title}
               onClick={() => void rename()}
             >
               改名
             </button>
+          </div>
+          <div className="st-manage-danger-row">
+            <small className="ub-muted">删除后无法恢复，不影响原著与酒馆预设</small>
             {confirmDelete ? (
-              <>
+              <div className="st-tree-actions">
                 <button
                   type="button"
                   className="ub-btn ub-btn-ghost"
@@ -358,26 +507,29 @@ export function Branches({
                 </button>
                 <button
                   type="button"
-                  className="ub-btn st-danger"
+                  className="ub-btn st-danger-outline"
                   data-testid="btn-confirm-delete-session"
                   disabled={working}
-                  onClick={() => void removeCurrent()}
+                  onClick={() => void removeById(s.id)}
                 >
                   确认删除
                 </button>
-              </>
+              </div>
             ) : (
               <button
                 type="button"
-                className="st-text st-danger"
+                className="ub-btn st-danger-outline"
                 disabled={working}
-                onClick={() => setConfirmDelete(true)}
+                onClick={() => {
+                  setPendingDeleteNodeId(null);
+                  setConfirmDelete(true);
+                }}
               >
                 删除当前存档
               </button>
             )}
           </div>
-        </details>
+        </div>
       )}
       {notice && <p role="alert">{notice}</p>}
     </div>
@@ -485,8 +637,17 @@ export function MemorySheet({ session: s, save, context, goSettings }: RecordPro
   const [preview, setPreview] = useState<RepairSnapshot | null>(null);
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
+  const [routing, setRouting] = useState<FeatureModelRouting | null>(null);
+  useEffect(() => {
+    let active = true;
+    void context.profileStore.getFeatureRouting().then(
+      (r) => { if (active) setRouting(r); },
+      () => {},
+    );
+    return () => { active = false; };
+  }, [context.profileStore]);
   const request = useStageRequest(context);
-  const profile = context.profiles.find((p) => p.enabled);
+  const profile = resolveFeatureProfiles(context.profiles, routing, 'summary', false)[0];
   const memory = useMemo(() => projectBranchMemoryState(s.memoryLedger), [s.memoryLedger]);
   const live = useRef(s);
   live.current = s;
@@ -502,6 +663,23 @@ export function MemorySheet({ session: s, save, context, goSettings }: RecordPro
     try {
       await save({ ...s, memoryLedger: ledger });
       setNotice('已在本机恢复 ' + recoveredCount + ' 幕，正文未改动。');
+    } catch {
+      setNotice('未能保存，原文与待办已保留。请检查本机空间。');
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function settleLegacyPending() {
+    setPreview(null);
+    const { ledger, settledCount } = markPendingTurnsLocallySettled(s.memoryLedger, s.messages);
+    if (!settledCount) {
+      setNotice('当前没有待归档的旧幕次。');
+      return;
+    }
+    setSaving(true);
+    try {
+      await save({ ...s, memoryLedger: ledger });
+      setNotice(`已静默归档 ${settledCount} 幕记忆（保留原文与已核实片段）。`);
     } catch {
       setNotice('未能保存，原文与待办已保留。请检查本机空间。');
     } finally {
@@ -605,6 +783,16 @@ export function MemorySheet({ session: s, save, context, goSettings }: RecordPro
         >
           本地恢复
         </button>
+        {memory.pendingRecords.length > 0 && (
+          <button
+            className="ub-btn ub-btn-ghost"
+            data-testid="btn-settle-legacy-memory"
+            disabled={locked}
+            onClick={() => void settleLegacyPending()}
+          >
+            静默归档
+          </button>
+        )}
       </div>
       {notice && (
         <p className="st-notice" role="status" data-testid="memory-repair-notice">
@@ -692,8 +880,22 @@ export function Assist({
   recap,
 }: RecordProps & { choices?: (items: string[]) => void; onCancel: () => void; recap?: string }) {
   const [issue, setIssue] = useState('');
+  const [routing, setRouting] = useState<FeatureModelRouting | null>(null);
+  useEffect(() => {
+    let active = true;
+    void context.profileStore.getFeatureRouting().then(
+      (r) => { if (active) setRouting(r); },
+      () => {},
+    );
+    return () => { active = false; };
+  }, [context.profileStore]);
   const request = useStageRequest(context);
-  const profile = context.profiles.find((p) => p.enabled);
+  const profile = resolveFeatureProfiles(
+    context.profiles,
+    routing,
+    choices ? 'suggestions' : 'summary',
+    false,
+  )[0];
   const current = useRef(s);
   current.current = s;
   const [saving, setSaving] = useState(false);
@@ -796,6 +998,7 @@ export function RecapSheet(props: RecordProps & { allowPolish: boolean; jump: (i
   const [recent, setRecent] = useState(true);
   const [preview, setPreview] = useState(false);
   const [exportNote, setExportNote] = useState('');
+  const [expandedTurnIds, setExpandedTurnIds] = useState<Record<string, boolean>>({});
   const recap = useMemo(
     () =>
       buildSessionRecapTimeline(
@@ -805,12 +1008,17 @@ export function RecapSheet(props: RecordProps & { allowPolish: boolean; jump: (i
       ),
     [s, getDisplayText],
   );
-  const list = recap.milestones.filter((m) =>
-    (m.speaker + ' 第' + m.turnSequence + '幕 ' + m.summary)
-      .toLowerCase()
-      .includes(q.trim().toLowerCase()),
-  );
+  const query = q.trim().toLowerCase();
+  const list = recap.milestones.filter((m) => {
+    if (!query) return true;
+    const label = m.actNumber !== null ? `第${m.actNumber}幕 第 ${m.actNumber} 幕` : '你的行动';
+    return `${m.speaker} ${label} ${m.summary} ${m.fullText}`.toLowerCase().includes(query);
+  });
   if (recent) list.reverse();
+  const toggleExpanded = (turnId: string) => {
+    tactile.tap();
+    setExpandedTurnIds((prev) => ({ ...prev, [turnId]: !prev[turnId] }));
+  };
   if (preview)
     return (
       <div className="st-stack" data-testid="recap-timeline-section">
@@ -820,31 +1028,42 @@ export function RecapSheet(props: RecordProps & { allowPolish: boolean; jump: (i
     );
   return (
     <div className="st-stack" data-testid="recap-timeline-section">
-      <div className="st-row">
-        <CopyButton value={recap.markdownSummary} label="复制 Markdown" testId="btn-copy-recap" />
-        <button
-          className="ub-btn"
-          onClick={() => {
-            void saveText(recap.markdownSummary, s.title + '.md', 'text/markdown').then(
-              (msg) => setExportNote(msg),
-              () => setExportNote('导出未完成，请改用复制 Markdown 或检查本机空间。'),
-            );
-          }}
-        >
-          导出
-        </button>
-        <button
-          className="ub-btn ub-btn-primary"
-          data-testid="btn-polish-recap"
-          disabled={!props.allowPolish || !s.messages.length}
-          onClick={() => setPreview(true)}
-        >
-          {props.allowPolish ? 'AI 润色' : 'AI 润色已关闭'}
-        </button>
+      <div className="st-recap-head-card">
+        <div className="st-recap-stats">
+          <strong>共 {recap.totalActs} 幕</strong>
+          <small>
+            已归档 {recap.verifiedFactCount} 条记忆
+            {recap.pendingCount > 0 ? ` · ${recap.pendingCount} 幕待确认` : ''}
+          </small>
+        </div>
+        <div className="st-recap-head-actions">
+          <CopyButton value={recap.markdownSummary} label="复制" testId="btn-copy-recap" />
+          <button
+            type="button"
+            className="ub-btn ub-btn-pill"
+            onClick={() => {
+              void saveText(recap.markdownSummary, s.title + '.md', 'text/markdown').then(
+                (msg) => setExportNote(msg),
+                () => setExportNote('导出未完成，请改用复制或检查本机空间。'),
+              );
+            }}
+          >
+            导出
+          </button>
+          <button
+            type="button"
+            className="ub-btn ub-btn-primary ub-btn-pill"
+            data-testid="btn-polish-recap"
+            disabled={!props.allowPolish || !s.messages.length}
+            onClick={() => setPreview(true)}
+          >
+            {props.allowPolish ? 'AI 润色' : '润色已关'}
+          </button>
+        </div>
       </div>
       {exportNote && <small role="status">{exportNote}</small>}
       {s.polishedRecap && (
-        <div className="st-block" data-testid="polished-recap">
+        <div className="st-block st-recap-polished" data-testid="polished-recap">
           <div className="st-row">
             <strong className="st-grow">润色摘要</strong>
             <CopyButton label="复制摘要" value={s.polishedRecap} />
@@ -857,31 +1076,77 @@ export function RecapSheet(props: RecordProps & { allowPolish: boolean; jump: (i
         <input
           className="ub-input st-grow"
           aria-label="搜索前情"
-          placeholder="搜人物、幕次或剧情"
+          placeholder="搜人物、幕次或剧情关键词"
           value={q}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button className="st-text" onClick={() => setRecent(!recent)}>
+        <button type="button" className="st-text" onClick={() => setRecent(!recent)}>
           {recent ? '由近到远' : '由远到近'} ↕
         </button>
       </div>
       <div className="st-timeline" data-testid="recap-timeline-list">
-        {list.map((m) => (
-          <div className="st-milestone" key={m.turnId}>
-            <div className="st-row">
-              <small className="st-grow">
-                第 {m.turnSequence} 幕　{m.speaker}
-              </small>
-              <button className="st-text" onClick={() => jump(m.turnSequence - 1)}>
-                回到这里
-              </button>
-            </div>
-            <p>{m.summary}</p>
-            {m.verifiedFacts.map((f) => (
-              <strong key={f}>{f}</strong>
-            ))}
-          </div>
-        ))}
+        {list.map((m) => {
+          const isAct = m.actNumber !== null;
+          const isExpanded = Boolean(expandedTurnIds[m.turnId]);
+          if (!isAct) {
+            return (
+              <div className="st-recap-user-pill" key={m.turnId} data-testid="recap-user-action">
+                <span className="st-recap-user-tag">你的行动</span>
+                <span className="st-recap-user-text">{m.summary}</span>
+                <button type="button" className="st-text" onClick={() => jump(m.messageIndex)}>
+                  定位
+                </button>
+              </div>
+            );
+          }
+          return (
+            <article
+              className="st-milestone st-recap-act-card"
+              key={m.turnId}
+              data-testid="recap-act-card"
+              data-act-number={m.actNumber}
+            >
+              <div className="st-recap-card-head">
+                <div className="st-recap-card-title">
+                  <span className="st-recap-act-badge">第 {m.actNumber} 幕</span>
+                  <strong>{m.speaker}</strong>
+                  {s.continuityLedger?.stateAnchor.currentLocation &&
+                    m.messageIndex ===
+                      [...s.messages].map((msg, i) => (msg.role === 'assistant' ? i : -1)).reduce((a, b) => Math.max(a, b), -1) && (
+                      <small className="st-recap-loc">
+                        · {s.continuityLedger.stateAnchor.currentLocation}
+                      </small>
+                    )}
+                </div>
+                <button type="button" className="st-text" onClick={() => jump(m.messageIndex)}>
+                  回到这里
+                </button>
+              </div>
+              <p className={isExpanded ? 'st-recap-fulltext' : 'st-recap-digest'}>
+                {isExpanded ? m.fullText : m.summary}
+              </p>
+              {m.verifiedFacts.length > 0 && (
+                <div className="st-recap-fact-chips">
+                  {m.verifiedFacts.map((f) => (
+                    <span key={f} className="st-recap-fact-chip">
+                      {f}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {m.isTruncated && (
+                <button
+                  type="button"
+                  className="st-recap-expand-btn"
+                  data-testid="btn-recap-expand"
+                  onClick={() => toggleExpanded(m.turnId)}
+                >
+                  {isExpanded ? '收起本幕全文 ▴' : '展开本幕原文 ▾'}
+                </button>
+              )}
+            </article>
+          );
+        })}
         {!list.length && (
           <p className="ub-muted">{q ? '没有匹配的幕次。' : '第一幕落笔后，便能在这里回顾。'}</p>
         )}
@@ -898,7 +1163,13 @@ export function LogSheet({ store, id }: { store: RequestLogStore; id: string }) 
     let alive = true;
     void store.listLogs(id).then(
       (data) => {
-        if (alive) setLogs(data);
+        if (alive) {
+          setLogs(data);
+          const preferred = data.findIndex(
+            (item) => !item.purpose || item.purpose === '续写' || item.purpose === '重生成',
+          );
+          setActive(preferred >= 0 ? preferred : 0);
+        }
       },
       () => {
         if (alive) setError('读取本局日志失败。');

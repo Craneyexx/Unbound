@@ -89,16 +89,22 @@ export function CinemaDirectorSettings({
       </section>
 
       <section className="pref-card pref-stack">
+        <div className="pref-card-head">
+          <div>
+            <h3>默认取景与画幅</h3>
+            <p className="ub-muted">开启纯酒馆模式时自动旁路；仅在手动点选拍分镜或定妆时才发起生图请求。</p>
+          </div>
+        </div>
         <FolioSwitch
           checked={prefs.enabled}
           disabled={!loaded}
           testId="switch-cinema-default-enabled"
           label="新剧场默认开启导演取景"
-          description="开启纯酒馆模式时自动旁路；仅在手动点选拍分镜或定妆时才发起生图请求。"
+          description="为剧场提供镜头景别、画幅与无框影调默认配置。"
           onChange={(enabled) => void commit({ ...prefs, enabled })}
         />
 
-        <div className="pref-rule pref-stack">
+        <div className="pref-rule pref-option-grid-2">
           <label className="pref-field-label">
             默认生图路线
             <select
@@ -120,48 +126,50 @@ export function CinemaDirectorSettings({
               ))}
             </select>
           </label>
+
+          <div className="pref-stack" style={{ gap: 6 }}>
+            <span className="pref-sub-heading">默认画幅比例</span>
+            <SlidingSegmented<CinemaDirectorConfig['imageSize']>
+              label="默认画幅比例"
+              value={prefs.imageSize}
+              options={SIZE_OPTIONS.map((o) => ({
+                value: o.value,
+                label: o.label,
+                testId: 'cinema-size-' + o.value,
+              }))}
+              onChange={(imageSize) => void commit({ ...prefs, imageSize })}
+            />
+          </div>
         </div>
 
-        <div className="pref-rule pref-stack">
-          <span className="pref-sub-heading">默认画幅比例</span>
-          <SlidingSegmented<CinemaDirectorConfig['imageSize']>
-            label="默认画幅比例"
-            value={prefs.imageSize}
-            options={SIZE_OPTIONS.map((o) => ({
-              value: o.value,
-              label: o.label,
-              testId: 'cinema-size-' + o.value,
-            }))}
-            onChange={(imageSize) => void commit({ ...prefs, imageSize })}
-          />
-        </div>
+        <div className="pref-rule pref-option-grid-2">
+          <div className="pref-stack" style={{ gap: 6 }}>
+            <span className="pref-sub-heading">默认镜头景别</span>
+            <SlidingSegmented<CinemaFraming>
+              label="默认镜头景别"
+              value={prefs.framing}
+              options={(Object.keys(CINEMA_FRAMING) as CinemaFraming[]).map((f) => ({
+                value: f,
+                label: CINEMA_FRAMING[f].label,
+                testId: 'cinema-framing-' + f,
+              }))}
+              onChange={(framing) => void commit({ ...prefs, framing })}
+            />
+          </div>
 
-        <div className="pref-rule pref-stack">
-          <span className="pref-sub-heading">默认镜头景别</span>
-          <SlidingSegmented<CinemaFraming>
-            label="默认镜头景别"
-            value={prefs.framing}
-            options={(Object.keys(CINEMA_FRAMING) as CinemaFraming[]).map((f) => ({
-              value: f,
-              label: CINEMA_FRAMING[f].label,
-              testId: 'cinema-framing-' + f,
-            }))}
-            onChange={(framing) => void commit({ ...prefs, framing })}
-          />
-        </div>
-
-        <div className="pref-rule pref-stack">
-          <span className="pref-sub-heading">默认采风原文范围</span>
-          <SlidingSegmented<CinemaScope>
-            label="默认采风原文范围"
-            value={prefs.scope}
-            options={SCOPE_OPTIONS.map((o) => ({
-              value: o.value,
-              label: o.label,
-              testId: 'cinema-scope-' + o.value,
-            }))}
-            onChange={(scope) => void commit({ ...prefs, scope })}
-          />
+          <div className="pref-stack" style={{ gap: 6 }}>
+            <span className="pref-sub-heading">默认采风原文范围</span>
+            <SlidingSegmented<CinemaScope>
+              label="默认采风原文范围"
+              value={prefs.scope}
+              options={SCOPE_OPTIONS.map((o) => ({
+                value: o.value,
+                label: o.label,
+                testId: 'cinema-scope-' + o.value,
+              }))}
+              onChange={(scope) => void commit({ ...prefs, scope })}
+            />
+          </div>
         </div>
       </section>
 

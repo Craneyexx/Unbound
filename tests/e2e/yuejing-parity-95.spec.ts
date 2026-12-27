@@ -17,7 +17,19 @@ test.describe('YueJing 95% Parity — Celestial Visuals, Advanced Tavern Worksho
         const body = route.request().postDataJSON() as {
           messages: Array<{ role: string; content: string }>;
         };
-        lastChatPrompt = body.messages.map((m) => m.content).join('\n');
+        const text = body.messages.map((m) => m.content).join('\n');
+        if (text.includes('统一幕后场记总管')) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'text/event-stream; charset=utf-8',
+            body:
+              `data: ${JSON.stringify({
+                choices: [{ delta: { content: '{"dialogueSpeakers":{}}' }, finish_reason: null }],
+              })}\n\n` + 'data: [DONE]\n\n',
+          });
+          return;
+        }
+        lastChatPrompt = text;
         const sse =
           `data: ${JSON.stringify({
             choices: [{ delta: { content: '沈青崖站在青石渡口，微微颔首：“门规不可废。”' }, finish_reason: null }],
@@ -86,6 +98,7 @@ test.describe('YueJing 95% Parity — Celestial Visuals, Advanced Tavern Worksho
 
     // 3. Tavern Hub: create WorldBook + add entry, add custom Regex + run live Regex Tracer
     await page.getByTestId('tab-tavern').click();
+    await page.getByTestId('workshop-view-list').click();
     await page.getByTestId('workshop-worldbook').click();
     await page.getByTestId('new-worldbook').click();
     await page.getByTestId('input-new-wb-name').fill('江湖风云录');
@@ -112,7 +125,7 @@ test.describe('YueJing 95% Parity — Celestial Visuals, Advanced Tavern Worksho
 
     // 4. Configure mock model in Settings
     await page.getByTestId('tab-settings').click();
-    await page.getByTestId('settings-routes').click();
+    await page.getByTestId('settings-go-workshop-compass').click();
     await page.getByTestId('route-add').click();
     await page.getByTestId('input-endpoint-url').fill('https://mock-parity95.local/v1');
     await page.getByTestId('input-model-name').fill('parity95-model');
@@ -126,6 +139,7 @@ test.describe('YueJing 95% Parity — Celestial Visuals, Advanced Tavern Worksho
 
     await page.getByTestId('drawer-tab-visual').click();
     await page.getByTestId('btn-motif-cloud').click();
+    await page.getByTestId('btn-toggle-visual-details').click();
     await page.getByTestId('btn-density-relaxed').click();
 
     await page.getByTestId('btn-sheet-back').click();
@@ -170,12 +184,17 @@ test.describe('YueJing 95% Parity — Celestial Visuals, Advanced Tavern Worksho
     await expect(page.getByTestId('btn-shot-next')).toBeVisible();
     expect(imageCallCount).toBe(2);
 
-    // Open Drawer -> Memory tab -> verify Request Log & Recap Timeline
+    // Open Stage Menu -> check Recap Timeline, then jump to standalone Log Center
     await page.getByTestId('btn-open-theater-drawer').click();
-    await page.getByTestId('drawer-tab-logs').click();
-    await expect(page.getByTestId('request-log-item')).toHaveCount(1);
-    await page.getByTestId('btn-sheet-back').click();
     await page.getByTestId('drawer-tab-recap').click();
     await expect(page.getByTestId('recap-timeline-list')).toContainText('门规不可废');
+    await page.getByTestId('btn-sheet-back').click();
+    await expect(page.getByTestId('drawer-tab-logs')).toHaveCount(0);
+    await page.getByTestId('btn-menu-open-log-center').click();
+    await expect(page.getByTestId('workshop-compass-logs-host')).toBeVisible();
+    if (await page.getByTestId('log-filter-narration').isVisible().catch(() => false)) {
+      await page.getByTestId('log-filter-narration').click();
+    }
+    await expect(page.getByTestId('request-log-item')).toHaveCount(1);
   });
 });

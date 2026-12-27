@@ -11,9 +11,29 @@
  * - Rare wonder windows use a randomized 8..16 turn cooldown decoupled from setbacks.
  */
 
+import {
+  allEquippedTraits,
+  formatProtagonistFateContext,
+  type ProtagonistBuildProfile,
+} from './characterBuild.js';
+
 export type FateDiceMode = 'hybrid' | 'aiRealismOnly';
 export type FateIntensity = 'restrained' | 'balanced' | 'turbulent';
 export type FateQuadrant = 'calm' | 'smooth' | 'gainWithCost' | 'lossWithGain' | 'setback';
+export type SceneTension = 'calm' | 'tense' | 'crisis';
+
+export interface FateDecisionGateConfig {
+  enabled: boolean;
+  profileId: string | null;
+  model: string;
+}
+
+export interface FateTriggerAssessment {
+  shouldRoll: boolean;
+  reason: string;
+  source: 'local' | 'decision2' | 'manual';
+  probability?: number;
+}
 
 export interface FateDiceConfig {
   enabled: boolean;
@@ -21,6 +41,8 @@ export interface FateDiceConfig {
   intensity: FateIntensity;
   /** 1..10, neutral = 5; gently tilts silver linings vs hidden costs. */
   fortune: number;
+  /** Optional BYOK Google Gemini Decisions API gate (`gemini-decision-2`). */
+  decisionGate?: FateDecisionGateConfig;
 }
 
 export interface FateBranchMomentum {
@@ -28,6 +50,8 @@ export interface FateBranchMomentum {
   setbackStreak: number;
   turnsSinceWonder: number;
   nextWonderThreshold: number;
+  /** Turns elapsed since the last actual (non-calm) Fate Dice roll. */
+  turnsSinceRoll?: number;
 }
 
 export interface FateWeights {
@@ -50,10 +74,15 @@ export interface FateRollOutcome {
 }
 
 export const DEFAULT_FATE_DICE_CONFIG: FateDiceConfig = {
-  enabled: false,
+  enabled: true,
   mode: 'hybrid',
   intensity: 'balanced',
   fortune: 5,
+  decisionGate: {
+    enabled: false,
+    profileId: null,
+    model: 'gemini-decision-2',
+  },
 };
 
 export const FATE_INTENSITY_META: Record<FateIntensity, { title: string; detail: string }> = {
@@ -111,17 +140,78 @@ export function createInitialFateMomentum(nextWonderThreshold = 11): FateBranchM
     setbackStreak: 0,
     turnsSinceWonder: 0,
     nextWonderThreshold: Math.max(8, Math.min(16, Math.round(nextWonderThreshold))),
+    turnsSinceRoll: 99,
   };
 }
 
 const TRIVIAL_ACTION_RE =
   /^(?:点头|摇头|微笑|笑笑|沉默|叹气|喝茶|喝水|坐下|站起|起身|继续|嗯|好|好的|明白|知道了|转身看|看看四周|打量一下)[。！!？?…\s]*$/;
 
+const CASUAL_GREETING_RE =
+  /^(?:你好|早|早安|晚安|谢谢|没事|好的|知道了|嗯嗯|哈哈|呵呵)[。！!？?…\s]*$/;
+
+// Tier 1: Zero bare single-character Chinese triggers (prevents false hits like 躲躲雨 / 打招呼 / 扑哧一笑 / 打算)
+const HARD_RISKY_ACTION_RE =
+  /(?:攻击|出手|动手|打斗|开打|砸开|砸碎|劈向|劈开|斩向|斩断|刺向|刺杀|射向|射击|躲避|躲开|闪避|翻滚|格挡|挡下|挡住|反击|偷袭|冲向|冲上去|冲出|冲进|强闯|闯入|拦截|阻拦|迎击|迎战|对抗|交手|逃跑|逃离|撤退|追赶|追击|追上|扑向|扑过去|抢夺|抢走|夺取|压制|束缚|挣脱|推开|撞开|踢开|撬开|撬锁|破门|翻墙|攀爬|潜入|潜行|偷听|窃听|破解|解锁|拆解|逼问|威逼|威胁|恐吓|贿赂|博一把|赌一把|豪赌|下注|催动|施展|施法|驾驭|压制厉鬼|引爆|制止|救援|救下|救人|硬闯|硬顶|硬接|抗住|冒死|冒险|孤身|破境|闭关突破|闭关潜修|稳固压制|闭关参悟|印证破关|\b(?:attack|dodge|parry|intercept|flee|escape|sneak|steal|pickpocket|lockpick|pick\s+(?:the\s+|a\s+)?lock|intimidate|threaten|bribe|cast|force open|ambush)\b)/i;
+
+// Tier 2: Soft social probing, persuasion, bluffing, careful investigation & tracking (respects cooldown pacing)
+const SOFT_UNCERTAIN_ACTION_RE =
+  /(?:试探|套话|套出|盘问|质问|说服|劝说|游说|忽悠|撒谎|欺骗|伪装|假扮|讨价还价|谈判|交涉|博弈|搜查|搜寻|翻找|勘察|排查|调查|查明|追查|跟踪|尾随|偷看|躲藏|藏身|\b(?:persuade|bluff|lie|negotiate|investigate|search|explore|hide)\b)/i;
+
+const TURBULENT_QUESTION_RE = /[？?]|怎么|为什么|难道|到底/;
+
 export function isTrivialRoutineAction(actionText: string): boolean {
   const clean = actionText.trim();
   if (!clean) return true;
   if (clean.length <= 2) return true;
   return TRIVIAL_ACTION_RE.test(clean);
+}
+
+/**
+ * Smart zero-latency default gate deciding whether an action actually warrants a Fate Dice roll.
+ * Casual dialogue, descriptive choices, and tense-atmosphere pauses pass smoothly without rolling every turn.
+ */
+export function evaluateFateTrigger(input: {
+  actionText: string;
+  sceneTension?: SceneTension;
+  intensity: FateIntensity;
+  recentProse?: string;
+  turnsSinceRoll?: number;
+}): FateTriggerAssessment {
+  const clean = input.actionText.trim();
+  if (isTrivialRoutineAction(clean) || CASUAL_GREETING_RE.test(clean)) {
+    return { shouldRoll: false, reason: '日常过渡动作，顺势推进', source: 'local' };
+  }
+  if (HARD_RISKY_ACTION_RE.test(clean)) {
+    return { shouldRoll: true, reason: '行动包含高危对抗、潜行或关键突破', source: 'local' };
+  }
+  if (input.sceneTension === 'crisis') {
+    return { shouldRoll: true, reason: '当前处于危机局势', source: 'local' };
+  }
+  const gap = input.turnsSinceRoll ?? 99;
+  const isTense = input.sceneTension === 'tense';
+  if (SOFT_UNCERTAIN_ACTION_RE.test(clean)) {
+    const allowed =
+      input.intensity === 'restrained'
+        ? isTense && gap >= 2
+        : input.intensity === 'balanced'
+          ? gap >= 2 || (isTense && gap >= 1)
+          : gap >= 1 || isTense;
+    if (allowed) {
+      return { shouldRoll: true, reason: '互动包含关键试探、说服或查探', source: 'local' };
+    }
+    return { shouldRoll: false, reason: '近期刚检定过，口头试探或常规查探顺势推进', source: 'local' };
+  }
+  if (
+    input.intensity === 'turbulent' &&
+    isTense &&
+    clean.length >= 16 &&
+    gap >= 2 &&
+    TURBULENT_QUESTION_RE.test(clean)
+  ) {
+    return { shouldRoll: true, reason: '风云莫测模式下的关键追问', source: 'local' };
+  }
+  return { shouldRoll: false, reason: '日常对话或无风险推进，免掷骰', source: 'local' };
 }
 
 /**
@@ -214,6 +304,35 @@ export function shouldOfferWonderWindow(
   return u < chance;
 }
 
+const FORTUNE_BOOST_TRAIT_IDS = new Set([
+  'leg_lucky_star',
+  'my_rare_probability_dice',
+  'inf_leg_gm_favor',
+  'ani_fine_gacha_ritual',
+  'abs_fine_lucky_fool',
+]);
+const FORTUNE_CURSE_TRAIT_IDS = new Set(['my_flaw_cursed_luck', 'ani_flaw_bad_gacha']);
+
+export function resolveEffectiveFortune(
+  configFortune: number,
+  protagonistProfile?: ProtagonistBuildProfile | null,
+): number {
+  let fortune = Math.max(1, Math.min(10, Math.round(configFortune)));
+  if (protagonistProfile) {
+    if (protagonistProfile.attributes.enabled) {
+      const attrFortune = Math.max(
+        1,
+        Math.min(10, Math.round(protagonistProfile.attributes.scores.fortune ?? 5)),
+      );
+      fortune = fortune === 5 ? attrFortune : Math.round((fortune + attrFortune) / 2);
+    }
+    const traits = allEquippedTraits(protagonistProfile);
+    if (traits.some((t) => FORTUNE_BOOST_TRAIT_IDS.has(t.id))) fortune += 1;
+    if (traits.some((t) => FORTUNE_CURSE_TRAIT_IDS.has(t.id))) fortune -= 1;
+  }
+  return Math.max(1, Math.min(10, fortune));
+}
+
 /**
  * Rolls an inline single-request causal outcome (0 extra model requests).
  */
@@ -221,11 +340,22 @@ export function rollInlineFateOutcome(options: {
   config: FateDiceConfig;
   momentum: FateBranchMomentum;
   actionText: string;
+  protagonistProfile?: ProtagonistBuildProfile | null;
+  sceneTension?: SceneTension;
+  recentProse?: string;
+  forceRoll?: boolean | null;
   unit?: number;
   wonderUnit?: number;
 }): FateRollOutcome {
-  const { config, momentum, actionText } = options;
+  const { config, momentum, actionText, protagonistProfile } = options;
   const now = Date.now();
+  const effectiveFortune = resolveEffectiveFortune(config.fortune, protagonistProfile);
+  const protagonistLine = protagonistProfile
+    ? formatProtagonistFateContext(protagonistProfile)
+    : '';
+  const protagonistClause = protagonistLine
+    ? `主角底牌参考：${protagonistLine}（判定走势须与主角强弱项、已装备特质及随身奇物自然呼应）。`
+    : '';
 
   if (config.mode === 'aiRealismOnly') {
     return {
@@ -236,13 +366,28 @@ export function rollInlineFateOutcome(options: {
       wonderOffered: false,
       isTrivialCalm: false,
       badgeText: '⚖️ 写实因果判定（无随机骰）',
-      promptGuidance:
+      promptGuidance: [
         '【命运因果 · 写实模式】严格按当前场景逻辑、人物实力与已知信息推演结果，不加入随机偏折，禁止无脑开挂或强行降智。',
+        protagonistClause,
+      ]
+        .filter(Boolean)
+        .join('\n'),
       timestamp: now,
     };
   }
 
-  if (isTrivialRoutineAction(actionText)) {
+  const shouldRoll =
+    typeof options.forceRoll === 'boolean'
+      ? options.forceRoll
+      : evaluateFateTrigger({
+          actionText,
+          sceneTension: options.sceneTension,
+          intensity: config.intensity,
+          recentProse: options.recentProse,
+          turnsSinceRoll: momentum.turnsSinceRoll,
+        }).shouldRoll;
+
+  if (!shouldRoll) {
     const meta = FATE_QUADRANT_META.calm;
     return {
       quadrant: 'calm',
@@ -251,14 +396,19 @@ export function rollInlineFateOutcome(options: {
       rollDelta: 0,
       wonderOffered: false,
       isTrivialCalm: true,
-      badgeText: `${meta.symbol} ${meta.title}（日常过渡）`,
-      promptGuidance: `【命运因果 · ${meta.title}】${meta.narrativeGuidance}`,
+      badgeText: `${meta.symbol} ${meta.title}（无须掷骰）`,
+      promptGuidance: [
+        `【命运因果 · ${meta.title}】${meta.narrativeGuidance}`,
+        protagonistClause,
+      ]
+        .filter(Boolean)
+        .join('\n'),
       timestamp: now,
     };
   }
 
   const u = Math.max(0, Math.min(0.999999, options.unit ?? Math.random()));
-  const w = computeFateWeights(momentum, config.fortune, config.intensity);
+  const w = computeFateWeights(momentum, effectiveFortune, config.intensity);
 
   let quadrant: FateQuadrant;
   if (u < w.smooth) quadrant = 'smooth';
@@ -277,7 +427,7 @@ export function rollInlineFateOutcome(options: {
 
   const wonderOffered = shouldOfferWonderWindow(
     momentum,
-    config.fortune,
+    effectiveFortune,
     config.intensity,
     options.wonderUnit ?? Math.random(),
   );
@@ -288,12 +438,13 @@ export function rollInlineFateOutcome(options: {
   const badgeText = `${meta.symbol} ${meta.title}（因果偏折 ${sign}）${wonderSuffix}`;
 
   const wonderClause = wonderOffered
-    ? '\n【可选稀缺机缘】若当前场景逻辑允许，可自然埋下一处贴合世界观的伏笔或罕见契机（绝非天降神物）。'
+    ? '【可选稀缺机缘】若当前场景逻辑允许，可自然埋下一处贴合世界观的伏笔或罕见契机（绝非天降神物）。'
     : '';
 
   const promptGuidance = [
     `【命运因果单次合并判定 · ${meta.title}（偏折 ${sign}，强度：${FATE_INTENSITY_META[config.intensity].title}）】`,
     `叙事要求：${meta.narrativeGuidance}`,
+    protagonistClause,
     '通用铁律：必须贴合当前作品/场景自身世界观与人物能力边界，把因果起伏自然融进故事正文，绝不在正文中提及骰子、点数或系统判定。',
     wonderClause,
   ]
@@ -335,20 +486,25 @@ export function advanceFateMomentum(
 
   switch (quadrant) {
     case 'calm':
+      next.turnsSinceRoll = (prev.turnsSinceRoll ?? 99) + 1;
       break;
     case 'smooth':
+      next.turnsSinceRoll = 0;
       next.smoothStreak = Math.min(8, next.smoothStreak + 1);
       next.setbackStreak = 0;
       break;
     case 'gainWithCost':
+      next.turnsSinceRoll = 0;
       next.smoothStreak = Math.max(0, next.smoothStreak - 1);
       next.setbackStreak = 0;
       break;
     case 'lossWithGain':
+      next.turnsSinceRoll = 0;
       next.smoothStreak = 0;
       next.setbackStreak = 0;
       break;
     case 'setback':
+      next.turnsSinceRoll = 0;
       next.smoothStreak = 0;
       next.setbackStreak = Math.min(4, next.setbackStreak + 1);
       break;

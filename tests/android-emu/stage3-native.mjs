@@ -57,7 +57,7 @@ export async function largeOpening(cdp, adbPath, serial) {
   await fresh.tap('tab-theater');
   await fresh.text('theater-stage', first);
   await fresh.tap('tab-settings');
-  await fresh.tap('settings-archive');
+  await fresh.tap('settings-vault-archive');
   // Capture the actual archive Blob in memory before Android hands it to a
   // file chooser. Never return any other archive data over the debug bridge.
   const intact = await cdp.evalJs(`(async()=>{

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
+import { clickMainTab } from './navHelper.js';
 
 test.describe('Stage 5C — Universal 3D Physical Fate Dice (WebGL, Flick Physics, GPU Cleanup & 2D Fallback)', () => {
   test('renders 3D beveled dodecahedron across Paper & Ink-Night (1280x800 + 390x844), supports drag-flick, cleans up WebGL contexts, and degrades cleanly under Reduced Motion', async ({
@@ -15,11 +16,26 @@ test.describe('Stage 5C — Universal 3D Physical Fate Dice (WebGL, Flick Physic
     const shotDir = `artifacts/stage5c/${browserName}`;
     mkdirSync(shotDir, { recursive: true });
 
+    test.setTimeout(90_000);
     let chatHits = 0;
     await page.route('**/__dev_proxy*', async (route) => {
       const reqUrl = new URL(route.request().url());
       const target = reqUrl.searchParams.get('target') || '';
       if (target.endsWith('/chat/completions')) {
+        const raw = route.request().postData() || '';
+        if (raw.includes('统一幕后场记总管')) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'text/event-stream; charset=utf-8',
+            body:
+              'data: ' +
+              JSON.stringify({
+                choices: [{ delta: { content: '{"dialogueSpeakers":{}}' }, finish_reason: null }],
+              }) +
+              '\n\ndata: [DONE]\n\n',
+          });
+          return;
+        }
         chatHits += 1;
         const sse =
           `data: ${JSON.stringify({
@@ -52,7 +68,7 @@ test.describe('Stage 5C — Universal 3D Physical Fate Dice (WebGL, Flick Physic
     expect(idleMetrics?.activeContexts ?? 0).toBe(0);
 
     await page.getByTestId('tab-settings').click();
-    await page.getByTestId('settings-routes').click();
+    await page.getByTestId('settings-go-workshop-compass').click();
     await page.getByTestId('route-add').click();
     await page.getByTestId('input-endpoint-url').fill('https://mock-stage5c.local/v1');
     await page.getByTestId('input-model-name').fill('stage5c-model');
@@ -63,7 +79,10 @@ test.describe('Stage 5C — Universal 3D Physical Fate Dice (WebGL, Flick Physic
     await page.getByTestId('btn-new-session').click();
     await page.getByTestId('btn-open-theater-drawer').click();
     await page.getByTestId('drawer-tab-mode').click();
-    await page.getByTestId('toggle-fate-dice').click();
+    const fateToggle = page.getByTestId('toggle-fate-dice');
+    if (!(await fateToggle.isChecked())) {
+      await fateToggle.click();
+    }
 
     // Preview trigger visible right inside Fate Dice settings
     await expect(page.getByTestId('btn-preview-fate-dice')).toBeVisible();
@@ -186,12 +205,12 @@ test.describe('Stage 5C — Universal 3D Physical Fate Dice (WebGL, Flick Physic
     await expect(stage).toHaveCount(0, { timeout: 3000 });
 
     // Switch back to Paper via Settings -> Appearance
-    await page.getByTestId('tab-settings').click();
+    await clickMainTab(page, 'tab-settings');
     if (await page.getByTestId('settings-appearance').isVisible()) {
       await page.getByTestId('settings-appearance').click();
     }
     await page.getByTestId('btn-theme-paper').click();
-    await page.getByTestId('tab-theater').click();
+    await clickMainTab(page, 'tab-theater');
     await page.waitForTimeout(180);
 
     // Open in Paper on 390x844
@@ -221,8 +240,8 @@ test.describe('Stage 5C — Universal 3D Physical Fate Dice (WebGL, Flick Physic
     await page.getByTestId('btn-dice-skip').click();
     await expect(page.getByTestId('fate-dice-verdict')).toBeVisible();
     await page.getByTestId('btn-dice-skip').click();
-    await expect(page.getByTestId('fate-dice-stage')).toHaveCount(0, { timeout: 3000 });
-    await expect(page.getByTestId('theater-stage')).toContainText('第 2 幕');
+    await expect(page.getByTestId('fate-dice-stage')).toHaveCount(0, { timeout: 6000 });
+    await expect(page.getByTestId('theater-stage')).toContainText('第 2 幕：渡口雾色渐散');
     expect(chatHits).toBe(2);
 
     // Confirm 0 active WebGL contexts remain after auto-roll dismissal
@@ -241,13 +260,14 @@ test.describe('Stage 5C — Universal 3D Physical Fate Dice (WebGL, Flick Physic
 
     // 5. Reduced-Motion 2D Geometric Seal Fallback (zero WebGL created)
     const createdBeforeReduced = metricsAfterAuto?.totalCreated ?? 0;
-    await page.getByTestId('tab-settings').click();
-    if (await page.getByTestId('settings-appearance').isVisible()) {
-      await page.getByTestId('settings-appearance').click();
+    await clickMainTab(page, 'tab-settings');
+    if (await page.getByTestId('settings-back').isVisible()) {
+      await page.getByTestId('settings-back').click();
     }
+    await page.getByTestId('settings-reading-craft').click();
     await page.getByTestId('switch-reduced-motion').click();
     await expect(page.locator('html')).toHaveAttribute('data-reduced-motion', 'true');
-    await page.getByTestId('tab-theater').click();
+    await clickMainTab(page, 'tab-theater');
 
     await page.getByTestId('btn-open-fate-dice').click();
     await expect(stage).toHaveAttribute('data-dice-renderer', '2d-fallback');

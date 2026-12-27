@@ -1,0 +1,11 @@
+# Copy to wrangler.toml and replace placeholders before running `wrangler deploy`.
+name = "unbound-sync-r2"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[[r2_buckets]]
+binding = "UNBOUND_BUCKET"
+bucket_name = "unbound-sync"
+
+# Do NOT commit your real token to git. Set it via CLI or Cloudflare Dashboard:
+#   wrangler secret put SYNC_TOKEN

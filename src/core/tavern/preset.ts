@@ -1,6 +1,33 @@
+import { normalizeRegexScript, type TavernRegexScript } from './regexPipeline.js';
 import { stripConnectionCredentials } from './sanitize.js';
+import {
+  extractPresetScheduledTasks,
+  extractPresetXiaobaiRegexBindings,
+  type XiaobaiScheduledTask,
+} from './scheduledTasks.js';
+import {
+  extractSPresetConfig,
+  parseExcludeBodyKeys,
+  parsePromptPostProcessingMode,
+  type PromptPostProcessingMode,
+  type SPresetConfig,
+} from './spresetEngine.js';
 
 export type PresetPromptRole = 'system' | 'user' | 'assistant';
+
+export interface TavernHelperScriptEntry {
+  id: string;
+  name: string;
+  content: string;
+  enabled: boolean;
+  button?: {
+    enabled: boolean;
+    buttons: Array<{ name: string; visible: boolean }>;
+  };
+  data?: Record<string, unknown>;
+  info?: string;
+  raw: Record<string, unknown>;
+}
 
 export interface TavernPresetPrompt {
   identifier: string;
@@ -556,4 +583,148 @@ export function movePresetPromptOrder(
   const [moved] = order.splice(idx, 1);
   order.splice(targetIdx, 0, moved);
   return { ...preset, order, updatedAt: Date.now() };
+}
+
+/**
+ * Pure Stage 7E extraction helpers — work on both newly imported and previously saved
+ * presets because `preset.raw` retains the sanitized original JSON verbatim.
+ */
+export function getPresetSPresetConfig(preset: TavernPreset | null | undefined): SPresetConfig {
+  return extractSPresetConfig(preset?.raw);
+}
+
+export function getPresetScheduledTasks(
+  preset: TavernPreset | null | undefined,
+): XiaobaiScheduledTask[] {
+  if (!preset) return [];
+  return extractPresetScheduledTasks(preset.raw, preset.id);
+}
+
+export function getPresetEmbeddedRegexScripts(
+  preset: TavernPreset | null | undefined,
+): TavernRegexScript[] {
+  if (!preset) return [];
+  const rawExt = isObject(preset.raw?.extensions) ? preset.raw.extensions : undefined;
+  const baseRows = Array.isArray(rawExt?.regex_scripts) ? rawExt.regex_scripts : [];
+  const spreset = extractSPresetConfig(preset.raw);
+  const xbRows = extractPresetXiaobaiRegexBindings(preset.raw);
+
+  const seen = new Set<string>();
+  const out: TavernRegexScript[] = [];
+  const push = (rx: TavernRegexScript) => {
+    if (!rx.findRegex || seen.has(rx.id)) return;
+    seen.add(rx.id);
+    out.push(rx);
+  };
+
+  baseRows.forEach((item, idx) => {
+    if (!isObject(item)) return;
+    push(normalizeRegexScript(item, `${preset.id}_rx_${idx}`));
+  });
+  for (const rx of spreset.regexBindingScripts) push(rx);
+  for (const rx of xbRows) push(rx);
+  return out;
+}
+
+export function getPresetEmbeddedHelperScripts(
+  preset: TavernPreset | null | undefined,
+): TavernHelperScriptEntry[] {
+  const rawExt = isObject(preset?.raw?.extensions) ? preset!.raw.extensions : undefined;
+  const helper = isObject(rawExt?.tavern_helper) ? rawExt.tavern_helper : undefined;
+  const scripts = Array.isArray(helper?.scripts) ? helper.scripts : [];
+
+  const flatten = (items: unknown[], inheritedEnabled: boolean): TavernHelperScriptEntry[] => {
+    const out: TavernHelperScriptEntry[] = [];
+    items.forEach((item, idx) => {
+      if (!isObject(item)) return;
+      const active = inheritedEnabled && item.enabled !== false && item.enable !== false;
+      if (Array.isArray(item.scripts)) {
+        out.push(...flatten(item.scripts, active));
+        return;
+      }
+      if (Array.isArray(item.children)) {
+        out.push(...flatten(item.children, active));
+        return;
+      }
+      const content = typeof item.content === 'string' ? item.content : '';
+      const rawId = typeof item.id === 'string' ? item.id.trim() : '';
+      const rawName = typeof item.name === 'string' ? item.name.trim() : '';
+      const id = rawId || `helper_${rawName || idx}`;
+      const name = rawName || id;
+      let button: TavernHelperScriptEntry['button'];
+      if (isObject(item.button)) {
+        const rows = Array.isArray(item.button.buttons) ? item.button.buttons : [];
+        button = {
+          enabled: item.button.enabled !== false,
+          buttons: rows
+            .map((b) => {
+              if (typeof b === 'string' && b.trim()) return { name: b.trim(), visible: true };
+              if (isObject(b) && typeof b.name === 'string' && b.name.trim()) {
+                return { name: b.name.trim(), visible: b.visible !== false };
+              }
+              return null;
+            })
+            .filter((b): b is { name: string; visible: boolean } => Boolean(b)),
+        };
+      }
+      out.push({
+        id,
+        name,
+        content,
+        enabled: active,
+        button,
+        data: isObject(item.data) ? item.data : undefined,
+        info: typeof item.info === 'string' ? item.info : undefined,
+        raw: item,
+      });
+    });
+    return out;
+  };
+
+  return flatten(scripts, true);
+}
+
+export function getPresetPostProcessing(
+  preset: TavernPreset | null | undefined,
+): PromptPostProcessingMode {
+  if (!preset) return '';
+  const spreset = extractSPresetConfig(preset.raw);
+  if (spreset.forcedPostProcessing?.enabled && spreset.forcedPostProcessing.mode) {
+    return spreset.forcedPostProcessing.mode;
+  }
+  const direct = parsePromptPostProcessingMode(
+    preset.raw?.custom_prompt_post_processing ?? preset.raw?.prompt_post_processing,
+  );
+  return direct ?? '';
+}
+
+export function getPresetCustomExcludeBody(
+  preset: TavernPreset | null | undefined,
+): string[] {
+  if (!preset) return [];
+  const spreset = extractSPresetConfig(preset.raw);
+  const direct = parseExcludeBodyKeys(preset.raw?.custom_exclude_body);
+  const fromSp = spreset.finalRequestProcessing?.enabled
+    ? spreset.finalRequestProcessing.excludeKeys
+    : [];
+  return Array.from(new Set([...direct, ...fromSp]));
+}
+
+export function getPresetExtensionNamespaces(preset: TavernPreset | null | undefined): string[] {
+  const ext = isObject(preset?.raw?.extensions) ? preset!.raw.extensions : undefined;
+  return ext ? Object.keys(ext) : [];
+}
+
+export function getPresetOrderGroupMeta(preset: TavernPreset) {
+  const groups = orderGroups(preset.raw);
+  return groups.map((g) => ({
+    index: g.index,
+    characterId: g.characterId,
+    orderCount: readOrder(g.rows).length,
+    hasXiaobaiExt: Boolean(
+      Array.isArray(preset.raw.prompt_order) &&
+        isObject(preset.raw.prompt_order[g.index]) &&
+        isObject((preset.raw.prompt_order[g.index] as Fields).xiaobai_ext),
+    ),
+  }));
 }

@@ -133,7 +133,9 @@
 }
 .ub-cin-tabs.ub-seg {
   display: inline-flex;
+  flex-shrink: 0;
   gap: 2px;
+  white-space: nowrap;
   background: var(--ub-bg-subtle);
   border: 1px solid var(--ub-border-subtle);
   border-radius: 999px;
@@ -143,6 +145,8 @@
   position: relative;
   z-index: 1;
   padding: 0 15px;
+  white-space: nowrap;
+  flex-shrink: 0;
   border-radius: 999px;
   min-height: 36px;
   color: var(--ub-text-secondary);
@@ -438,7 +442,7 @@
   background: var(--ub-bg-subtle);
 }
 .ub-cin-picture.is-mist-stage {
-  background: #0b0e12;
+  background: var(--ub-bg-subtle);
 }
 .ub-cin-picture img {
   object-fit: cover;
@@ -457,6 +461,7 @@
   opacity: 1;
   transform: scale(1);
   filter: blur(0px);
+  will-change: auto;
 }
 /* A thumbnail can replace its placeholder between press and release. Keep
    the button as the hit target without changing long presses in the lightbox. */
@@ -502,9 +507,11 @@
 .ub-cin-still {
   display: block;
   flex: none;
+  width: 100%;
+  box-sizing: border-box;
   min-height: 0;
   height: auto;
-  max-width: calc(var(--cin-ratio) * var(--cin-max-height, 272px));
+  max-width: min(100%, calc(var(--cin-ratio) * var(--cin-max-height, 272px)));
   margin: 0 auto;
   overflow: hidden;
 }
@@ -900,4 +907,147 @@ html[data-reduced-motion='true'] .ub-cin-mist-img {
 }
 html[data-reduced-motion='true'] .ub-cin-lightbox {
   animation: none;
+}
+
+/* --- Wave 1: Location Archive & Manual-Consent New-Cast Portrait Queue --- */
+.ub-cin-archive,
+.ub-cin-archive-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ub-cin-archive-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+@media (max-width: 440px) {
+  .ub-cin-archive-pair {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ub-cin-place-label {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 1px;
+  min-width: 0;
+}
+
+.ub-cin-place-label strong {
+  font-size: 13px;
+  color: var(--ub-text-primary);
+}
+
+.ub-cin-place-label small {
+  font-size: 11px;
+  color: var(--ub-text-muted);
+}
+
+.ub-cin-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(31, 107, 87, 0.06) 0%, rgba(199, 147, 58, 0.06) 100%);
+  border: 1px solid rgba(182, 146, 86, 0.28);
+}
+
+.ub-cin-queue-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ub-cin-queue-head strong {
+  font-size: 13px;
+  color: var(--ub-text-primary);
+}
+
+.ub-cin-queue-head small {
+  font-size: 11px;
+  color: var(--ub-text-muted);
+}
+
+.ub-cin-queue-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ub-cin-queue-card {
+  flex: 0 0 auto;
+  min-width: 190px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: var(--ub-bg-elevated);
+  border: 1px solid var(--ub-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ub-cin-queue-person {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.ub-cin-queue-seal {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-family: var(--ub-font-serif, var(--ub-font-reading));
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ub-accent-primary);
+  background: var(--ub-accent-primary-soft);
+}
+
+.ub-cin-queue-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ub-cin-queue-meta strong {
+  font-size: 13px;
+  color: var(--ub-text-primary);
+}
+
+.ub-cin-queue-meta small {
+  font-size: 11px;
+  color: var(--ub-text-muted);
+}
+
+.ub-cin-queue-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ub-cin-queue-btns .ub-btn {
+  flex: 1;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.ub-cin-queue-btns .ub-cin-link {
+  min-height: 32px;
+  font-size: 11.5px;
+  color: var(--ub-text-muted);
 }

@@ -113,6 +113,18 @@
   box-shadow: 0 6px currentColor;
   opacity: 0.7;
 }
+.st-pref-global-hint {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ub-border-subtle);
+  background: var(--ub-bg-subtle);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.st-pref-global-hint strong {
+  color: var(--ub-accent-primary);
+}
 .st-pref-result,
 .st-pref-source {
   padding: 14px 16px;
@@ -326,3 +338,131 @@
   outline: 2px solid var(--ub-accent-primary);
 }
 .st-pref-worlds .st-toggle { margin-top: 10px; }
+
+/* Progressive disclosure fold & pure-tavern collapsed note */
+.st-pref-fold {
+  border-radius: 14px;
+  border: 1px solid var(--ub-border-subtle);
+  background: var(--ub-bg-subtle);
+  padding: 10px 13px;
+}
+
+.st-pref-fold > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  min-height: 28px;
+  font: 600 13px/1.3 var(--ub-font-ui);
+  color: var(--ub-text-primary);
+}
+
+.st-pref-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.st-pref-fold > summary::after {
+  content: '▾';
+  font-size: 12px;
+  color: var(--ub-text-muted);
+}
+
+.st-pref-fold[open] > summary::after {
+  content: '▴';
+}
+
+.st-pref-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--ub-border-subtle);
+  margin-top: 10px;
+}
+
+.st-pref-pure-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--ub-bg-subtle);
+  border: 1px dashed var(--ub-border-strong);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* Ensure speech-block preview inside StagePreferences sample renders seal + name neatly */
+.st-sample .st-speech-block {
+  border-left: 3px solid var(--ub-accent-primary);
+  padding: 6px 10px 7px;
+  border-radius: 0 8px 8px 0;
+  background: var(--ub-accent-primary-soft);
+}
+
+.st-sample .st-speech-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.st-sample .st-speech-seal {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 600 10.5px/1 var(--ub-font-ui);
+  background: var(--ub-accent-primary);
+  color: #ffffff;
+}
+
+.st-sample .st-speech-name {
+  font: 620 12.5px/1.2 var(--ub-font-ui);
+  color: var(--ub-accent-primary);
+}
+
+.st-sample .st-speech-body {
+  margin: 0;
+}
+
+.st-sample .st-speech-action {
+  opacity: 0.72;
+  margin-left: 4px;
+}
+
+/* Self-contained jade-themed range slider inside Theater StagePreferences */
+.st-range-input {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ub-border-strong);
+  outline: none;
+  margin: 6px 0;
+  cursor: pointer;
+}
+
+.st-range-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ub-accent-primary);
+  border: 2px solid var(--ub-bg-elevated);
+  box-shadow: 0 2px 6px rgba(15, 23, 20, 0.22);
+  cursor: pointer;
+}
+
+.st-range-input::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ub-accent-primary);
+  border: 2px solid var(--ub-bg-elevated);
+  box-shadow: 0 2px 6px rgba(15, 23, 20, 0.22);
+  cursor: pointer;
+}

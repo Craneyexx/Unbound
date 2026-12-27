@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createSseParser,
+  createToolCallArgumentExtractor,
   extractGeminiSseDelta,
   extractOpenAISseDelta,
 } from '@core/ai/sseParser.js';
@@ -75,6 +76,62 @@ describe('createSseParser', () => {
     expect(delta).toEqual({
       content: '故事展开',
       reasoning: '内部推演',
+      done: true,
+      finishReason: 'STOP',
+    });
+  });
+
+  it('incrementally extracts OpenAI tool_calls JSON arguments and Gemini functionCall args', () => {
+    const ext = createToolCallArgumentExtractor();
+    const chunks = [
+      '{"think_nya":"软萌思考\\',
+      'n第二行","game_content":"第一幕正文\\n\\"对话\\""}',
+    ];
+    let reasoning = '';
+    let content = '';
+    for (const c of chunks) {
+      const part = ext.feed(c);
+      reasoning += part.reasoning;
+      content += part.content;
+    }
+    const tail = ext.flush();
+    reasoning += tail.reasoning;
+    content += tail.content;
+    expect(reasoning).toBe('软萌思考\n第二行');
+    expect(content).toBe('第一幕正文\n"对话"');
+
+    // Unknown key fallback flushes longest string value so reply is never empty
+    const unknownExt = createToolCallArgumentExtractor();
+    const u1 = unknownExt.feed('{"status":"ok","narrative":"未知字段正文"}');
+    const u2 = unknownExt.flush();
+    expect(u1.content + u2.content).toBe('未知字段正文');
+
+    // OpenAI SSE tool_calls delta
+    const oaiTool = extractOpenAISseDelta({
+      event: 'message',
+      data: JSON.stringify({
+        choices: [{ delta: { tool_calls: [{ function: { arguments: '{"game_content":"hi"}' } }] } }],
+      }),
+    });
+    expect(oaiTool?.toolCallArgDelta).toBe('{"game_content":"hi"}');
+
+    // Gemini functionCall part
+    const gemTool = extractGeminiSseDelta({
+      event: 'message',
+      data: JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [{ functionCall: { name: 'soliumbra_reply', args: { think_nya: '喵思', game_content: '喵文' } } }],
+            },
+            finishReason: 'STOP',
+          },
+        ],
+      }),
+    });
+    expect(gemTool).toEqual({
+      content: '喵文',
+      reasoning: '喵思',
       done: true,
       finishReason: 'STOP',
     });

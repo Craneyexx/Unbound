@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   APPEARANCE_FIELDS,
   APPEARANCE_LABELS,
+  CAST_HEARING_SOURCE_LABELS,
   LIFE_STATUS_LABELS,
   PRESENCE_LABELS,
   addCastRelationship,
@@ -14,11 +15,22 @@ import {
   removeCastRelationship,
   updateCastAppearance,
   type CastDossier,
+  type CastHearingEntry,
+  type CastHearingSource,
   type CastLifeStatus,
   type CastPresence,
   type CastRelationship,
 } from '@core/theater/castDossier.js';
+import { countNarrativeActs } from '@core/theater/actNumbering.js';
+import {
+  describeFavorabilityDelta,
+  FAVORABILITY_TIER_META,
+  getCastFavorabilityTier,
+  getRecentBondShift,
+} from '@core/theater/castBondLogic.js';
+import { ABILITY_PROFICIENCY_LABELS } from '@core/theater/progressionEngine.js';
 import { PeopleReview } from './PeopleReview.js';
+import type { RunAiCastReviewOutcome } from './useCastReview.js';
 import type { TheaterSession } from '@core/theater/sessionStore.js';
 import { SlidingSegmented } from '@ui/components/primitives/index.js';
 import { tactile } from '@ui/feedback/tactileFeedback.js';
@@ -29,10 +41,13 @@ export type GetPortrait = (filePath: string) => Promise<string | null>;
 
 interface CastStudioProps {
   suggest?: boolean;
+  hasModel?: boolean;
+  onRunAiReview?: () => Promise<RunAiCastReviewOutcome>;
   session: TheaterSession;
   save: (s: TheaterSession) => Promise<void>;
   editId?: string;
   onPortrait: (castId: string) => void;
+  onOpenCodex?: (castId: string) => void;
   getPortrait: GetPortrait;
   onDirtyChange?: (dirty: boolean) => void;
 }
@@ -143,7 +158,13 @@ export function CastEmblem({
   );
 }
 
-const tabs = { identity: '身份', character: '心性', appearance: '外貌', relationships: '关系' };
+const tabs = {
+  identity: '身份',
+  character: '心性',
+  appearance: '外貌',
+  relationships: '关系',
+  hearing: '所闻',
+};
 type Tab = keyof typeof tabs;
 type RelationDraft = Omit<CastRelationship, 'id'> & { id?: string };
 const editingRelationship = (rel: RelationDraft) =>
@@ -259,7 +280,7 @@ function Roster({
                     <span className="ub-cast-summary">
                       <span className="ub-cast-name">{p.name}</span>
                       <span className="ub-cast-role">
-                        {p.roleTag || p.aliases.join(' / ') || '身份待补'}
+                        {[p.roleTag, p.realm].filter(Boolean).join(' · ') || p.aliases.join(' / ') || '身份待补'}
                       </span>
                       <span className="ub-cast-stamp" data-present={canSpeak(p)}>
                         {speaking
@@ -715,6 +736,236 @@ function RelationshipFields({
   );
 }
 
+function HearingFields({
+  person,
+  update,
+  currentActCount,
+}: FieldsProps & { currentActCount: number }) {
+  const [source, setSource] = useState<CastHearingSource>('witnessed');
+  const [actInput, setActInput] = useState<string>(currentActCount > 0 ? String(currentActCount) : '');
+  const [factInput, setFactInput] = useState('');
+  const entries = person.hearingLog ?? [];
+
+  const handleAdd = () => {
+    const clean = factInput.trim();
+    if (!clean) return;
+    const actNum = actInput.trim() ? Number(actInput.trim()) : null;
+    const nextEntry: CastHearingEntry = {
+      id: `hear_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      actNumber: actNum !== null && Number.isFinite(actNum) && actNum > 0 ? Math.floor(actNum) : null,
+      source,
+      fact: clean,
+      createdAt: Date.now(),
+    };
+    update({
+      ...person,
+      hearingLog: [...entries, nextEntry],
+      updatedAt: Date.now(),
+    });
+    setFactInput('');
+    tactile.confirm();
+  };
+
+  return (
+    <div className="ub-cast-hearing" data-testid="cast-hearing-panel">
+      <div className="ub-cast-fields">
+        <label className="ub-cast-full">
+          尚不知情 / 认知边界（防全知视角）
+          <textarea
+            className="ub-textarea"
+            rows={2}
+            data-testid="input-cast-knowledge-boundary"
+            placeholder="例如：不知道主角的穿书身份，也不知道密信已在昨夜被调包。"
+            value={person.knowledgeBoundary ?? ''}
+            onChange={(e) => update({ ...person, knowledgeBoundary: e.target.value })}
+          />
+        </label>
+      </div>
+
+      <div className="ub-cast-hearing-add">
+        <div className="ub-cast-hearing-meta">
+          <select
+            className="ub-select"
+            aria-label="获知渠道"
+            data-testid="select-cast-hearing-source"
+            value={source}
+            onChange={(e) => setSource(e.target.value as CastHearingSource)}
+          >
+            <option value="witnessed">亲历</option>
+            <option value="told">听闻</option>
+            <option value="inferred">推测</option>
+          </select>
+          <input
+            type="text"
+            inputMode="numeric"
+            className="ub-input"
+            aria-label="幕次"
+            data-testid="input-cast-hearing-act"
+            placeholder="幕次（选填）"
+            value={actInput}
+            onChange={(e) => setActInput(e.target.value)}
+          />
+        </div>
+        <div className="ub-cast-hearing-row">
+          <input
+            type="text"
+            className="ub-input"
+            aria-label="所闻事实"
+            data-testid="input-cast-hearing-fact"
+            placeholder="记下此人亲眼看见、听人提起或自行推测的事…"
+            value={factInput}
+            onChange={(e) => setFactInput(e.target.value)}
+          />
+          <button
+            type="button"
+            className="ub-btn ub-btn-primary"
+            data-testid="btn-add-cast-hearing"
+            disabled={!factInput.trim()}
+            onClick={handleAdd}
+          >
+            记入所闻
+          </button>
+        </div>
+      </div>
+
+      {entries.length === 0 ? (
+        <p className="ub-cast-hint">尚未记录按幕所闻。添加后将在非纯酒馆模式下严格约束此人的知情范围。</p>
+      ) : (
+        <div className="ub-cast-hearing-list" data-testid="cast-hearing-list">
+          {entries.map((item) => (
+            <div key={item.id} className="ub-cast-hearing-item" data-testid="cast-hearing-item">
+              <div className="ub-cast-hearing-item-head">
+                <span className="ub-cast-hearing-pill" data-source={item.source}>
+                  {CAST_HEARING_SOURCE_LABELS[item.source]}
+                </span>
+                {item.actNumber ? <small>第 {item.actNumber} 幕</small> : <small>跨幕已知</small>}
+                <button
+                  type="button"
+                  className="ub-cast-hearing-del"
+                  aria-label={`移除所闻 ${item.fact}`}
+                  onClick={() => {
+                    tactile.tap();
+                    update({
+                      ...person,
+                      hearingLog: entries.filter((e) => e.id !== item.id),
+                      updatedAt: Date.now(),
+                    });
+                  }}
+                >
+                  移除
+                </button>
+              </div>
+              <p>{item.fact}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {person.knownFacts.length > 0 && (
+        <details className="ub-cast-referrals">
+          <summary>旧版已知事实（{person.knownFacts.length}）</summary>
+          {person.knownFacts.map((fact, idx) => (
+            <p key={idx}>{fact}</p>
+          ))}
+        </details>
+      )}
+
+      <details className="ub-cast-referrals" data-testid="cast-growth-fold">
+        <summary>
+          位阶、能力与随身要物（{(person.abilities?.length ?? 0) + (person.notableItems?.length ?? 0)}）
+        </summary>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+          <input
+            className="ub-input"
+            placeholder="当前位阶/境界（如：炼气九层、驾驭一只鬼）"
+            value={person.realm ?? ''}
+            onChange={(e) =>
+              update({ ...person, realm: e.target.value, updatedAt: Date.now() })
+            }
+          />
+          <textarea
+            className="ub-textarea"
+            rows={2}
+            placeholder="掌握能力/手段（每行一项：名称|效果）"
+            value={(person.abilities ?? [])
+              .map((a) => (a.effect ? `${a.name}|${a.effect}` : a.name))
+              .join('\n')}
+            onChange={(e) => {
+              const lines = e.target.value.split('\n');
+              const abilities = lines
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .map((line, i) => {
+                  const [name, ...rest] = line.split(/[|｜]/);
+                  const existing = person.abilities?.[i];
+                  return {
+                    id: existing?.id ?? `cab_${Date.now().toString(36)}_${i}`,
+                    name: name.trim(),
+                    category: existing?.category ?? '技艺',
+                    proficiency: existing?.proficiency ?? ('familiar' as const),
+                    effect: rest.join('|').trim(),
+                  };
+                });
+              update({ ...person, abilities, updatedAt: Date.now() });
+            }}
+          />
+          <textarea
+            className="ub-textarea"
+            rows={2}
+            placeholder="当前状态/伤势/隐患（每行一项：名称|影响）"
+            value={(person.conditions ?? [])
+              .map((c) => (c.effect ? `${c.name}|${c.effect}` : c.name))
+              .join('\n')}
+            onChange={(e) => {
+              const conditions = e.target.value
+                .split('\n')
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .map((line, i) => {
+                  const [name, ...rest] = line.split(/[|｜]/);
+                  const existing = person.conditions?.[i];
+                  return {
+                    id: existing?.id ?? `ccond_${Date.now().toString(36)}_${i}`,
+                    name: name.trim(),
+                    severity: existing?.severity ?? ('minor' as const),
+                    effect: rest.join('|').trim(),
+                  };
+                });
+              update({ ...person, conditions, updatedAt: Date.now() });
+            }}
+          />
+          <textarea
+            className="ub-textarea"
+            rows={2}
+            placeholder="随身要物（每行一项：名称|数量）"
+            value={(person.notableItems ?? [])
+              .map((it) => `${it.name}|${it.quantity}`)
+              .join('\n')}
+            onChange={(e) => {
+              const notableItems = e.target.value
+                .split('\n')
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .map((line, i) => {
+                  const [name, qtyRaw] = line.split(/[|｜]/);
+                  const existing = person.notableItems?.[i];
+                  return {
+                    id: existing?.id ?? `citem_${Date.now().toString(36)}_${i}`,
+                    name: name.trim(),
+                    compartment: existing?.compartment ?? ('equipped' as const),
+                    quantity: Math.max(1, Number.parseInt(qtyRaw ?? '1', 10) || 1),
+                    description: existing?.description ?? '',
+                  };
+                });
+              update({ ...person, notableItems, updatedAt: Date.now() });
+            }}
+          />
+        </div>
+      </details>
+    </div>
+  );
+}
+
 interface EditorProps extends CastStudioProps {
   initial: CastDossier;
   creating: boolean;
@@ -848,6 +1099,12 @@ function Editor({
             }}
           />
         )}
+        {tab === 'hearing' && (
+          <HearingFields
+            {...props}
+            currentActCount={countNarrativeActs(session.messages)}
+          />
+        )}
       </fieldset>
       <div className="ub-cast-save">
         {notice && <p role="alert">{notice}</p>}
@@ -928,6 +1185,316 @@ function Editor({
   );
 }
 
+function CastReadView({
+  person,
+  cast,
+  getPortrait,
+  onBack,
+  onEnterEdit,
+  onPortrait,
+  onOpenCodex,
+}: {
+  person: CastDossier;
+  cast: CastDossier[];
+  getPortrait: GetPortrait;
+  onBack: () => void;
+  onEnterEdit: () => void;
+  onPortrait: (castId: string) => void;
+  onOpenCodex?: (castId: string) => void;
+}) {
+  const favorTier = getCastFavorabilityTier(person);
+  const favorMeta = FAVORABILITY_TIER_META[favorTier];
+  const recentShift = getRecentBondShift(person);
+  const hasGrowth = Boolean(
+    person.realm ||
+      person.realmNote ||
+      (person.abilities && person.abilities.length > 0) ||
+      (person.traits && person.traits.length > 0) ||
+      (person.conditions && person.conditions.length > 0) ||
+      (person.notableItems && person.notableItems.length > 0),
+  );
+  const appearanceRows = APPEARANCE_FIELDS.map((key) => ({
+    key,
+    label: APPEARANCE_LABELS[key],
+    value: person.appearance[key],
+    locked: isAppearanceLocked(person.appearance, key),
+  })).filter((r) => Boolean(r.value.trim()));
+  const hearingEntries = person.hearingLog ?? [];
+
+  return (
+    <div className="ub-cast-read" data-testid="cast-read-view">
+      <div className="ub-cast-read-hero">
+        <CastEmblem person={person} getPortrait={getPortrait} testId="cast-read-portrait-img" />
+        <div className="ub-cast-read-hero-copy">
+          <h3>{person.name}</h3>
+          {person.aliases.length > 0 && (
+            <p className="ub-cast-read-aliases">{person.aliases.join(' / ')}</p>
+          )}
+          <div className="ub-cast-read-pills">
+            <span className="ub-cast-read-pill">{PRESENCE_LABELS[person.presence]}</span>
+            <span className="ub-cast-read-pill">{LIFE_STATUS_LABELS[person.lifeStatus]}</span>
+            <span className={`ub-cast-read-pill is-tone-${favorMeta.tone}`}>
+              {favorMeta.displayTitle}
+            </span>
+            {person.realm && (
+              <span className="ub-cast-read-pill is-realm">{person.realm}</span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="ub-cast-read-actions">
+        <button type="button" className="ub-btn ub-btn-ghost" onClick={onBack}>
+          ← 返回名册
+        </button>
+        <div className="ub-cast-read-actions-right">
+          {onOpenCodex && (
+            <button
+              type="button"
+              className="ub-btn ub-btn-pill"
+              data-testid="btn-cast-read-open-codex"
+              onClick={() => {
+                tactile.tap();
+                onOpenCodex(person.id);
+              }}
+            >
+              <Icon name="codex" size={15} />
+              角色志
+            </button>
+          )}
+          <button
+            type="button"
+            className="ub-btn ub-btn-pill"
+            onClick={() => onPortrait(person.id)}
+          >
+            <Icon name="cinema" size={15} />
+            定妆照
+          </button>
+          <button
+            type="button"
+            className="ub-btn ub-btn-primary ub-btn-pill"
+            data-testid="btn-enter-cast-edit"
+            onClick={() => {
+              tactile.tap();
+              onEnterEdit();
+            }}
+          >
+            编辑档案
+          </button>
+        </div>
+      </div>
+
+      <section className="ub-cast-read-card">
+        <div className="ub-cast-read-card-head">
+          <strong>位阶、能力与随身要物</strong>
+          {person.realm && <span className="ub-cast-read-pill is-realm">{person.realm}</span>}
+        </div>
+        {!hasGrowth ? (
+          <p className="ub-cast-read-muted">
+            尚未记录位阶、功法或随身要物。剧情触发变化后会自动归档，也可点击「编辑档案」手动补录。
+          </p>
+        ) : (
+          <div className="ub-cast-read-growth">
+            {person.realmNote && (
+              <p className="ub-cast-read-text">{person.realmNote}</p>
+            )}
+            {person.abilities && person.abilities.length > 0 && (
+              <div className="ub-cast-read-sub">
+                <span className="ub-cast-read-label">功法 / 手段</span>
+                <div className="ub-cast-read-rows">
+                  {person.abilities.map((ab) => (
+                    <div key={ab.id} className="ub-cast-read-item">
+                      <div className="ub-cast-read-item-top">
+                        <strong>{ab.name}</strong>
+                        <span className="ub-cast-read-pill">
+                          {ABILITY_PROFICIENCY_LABELS[ab.proficiency] ?? ab.proficiency}
+                        </span>
+                      </div>
+                      {ab.effect && <p>{ab.effect}</p>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {person.traits && person.traits.length > 0 && (
+              <div className="ub-cast-read-sub">
+                <span className="ub-cast-read-label">特质</span>
+                <div className="ub-cast-read-pills">
+                  {person.traits.map((t) => (
+                    <span key={t.id} className="ub-cast-read-pill">
+                      {t.name}{t.effect ? ` · ${t.effect}` : ''}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {person.conditions && person.conditions.length > 0 && (
+              <div className="ub-cast-read-sub">
+                <span className="ub-cast-read-label">状态与隐患</span>
+                <div className="ub-cast-read-pills">
+                  {person.conditions.map((c) => (
+                    <span key={c.id} className="ub-cast-read-pill is-warn">
+                      {c.name}{c.effect ? ` · ${c.effect}` : ''}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {person.notableItems && person.notableItems.length > 0 && (
+              <div className="ub-cast-read-sub">
+                <span className="ub-cast-read-label">随身要物</span>
+                <div className="ub-cast-read-rows">
+                  {person.notableItems.map((it) => (
+                    <div key={it.id} className="ub-cast-read-item">
+                      <div className="ub-cast-read-item-top">
+                        <strong>{it.name}</strong>
+                        <span className="ub-cast-read-pill">
+                          ×{it.quantity}{it.unit ?? ''}
+                        </span>
+                      </div>
+                      {(it.effect || it.description) && <p>{it.effect || it.description}</p>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="ub-cast-read-card">
+        <div className="ub-cast-read-card-head">
+          <strong>人物简介与心性</strong>
+          {person.roleTag && <small>{person.roleTag}</small>}
+        </div>
+        <dl className="ub-cast-read-dl">
+          {person.favorabilityImpression && (
+            <div>
+              <dt>当前印象</dt>
+              <dd>{person.favorabilityImpression}</dd>
+            </div>
+          )}
+          {recentShift && (
+            <div>
+              <dt>近期羁绊变动</dt>
+              <dd>
+                {recentShift.turnIndex > 0 ? `第 ${recentShift.turnIndex} 幕 · ` : ''}
+                {describeFavorabilityDelta(recentShift.previousTier, recentShift.currentTier)}：
+                {recentShift.reason}
+              </dd>
+            </div>
+          )}
+          {person.bio && (
+            <div>
+              <dt>人物背景</dt>
+              <dd>{person.bio}</dd>
+            </div>
+          )}
+          {person.personality && (
+            <div>
+              <dt>性格</dt>
+              <dd>{person.personality}</dd>
+            </div>
+          )}
+          {person.speakingStyle && (
+            <div>
+              <dt>口吻</dt>
+              <dd>{person.speakingStyle}</dd>
+            </div>
+          )}
+          {person.goal && (
+            <div>
+              <dt>立场与目标</dt>
+              <dd>{person.goal}</dd>
+            </div>
+          )}
+          {!person.bio &&
+            !person.personality &&
+            !person.speakingStyle &&
+            !person.goal &&
+            !person.favorabilityImpression &&
+            !recentShift && (
+              <p className="ub-cast-read-muted">暂无简介记录。</p>
+            )}
+        </dl>
+      </section>
+
+      {appearanceRows.length > 0 && (
+        <section className="ub-cast-read-card">
+          <div className="ub-cast-read-card-head">
+            <strong>外貌特征</strong>
+          </div>
+          <dl className="ub-cast-read-dl">
+            {appearanceRows.map((row) => (
+              <div key={row.key}>
+                <dt>
+                  {row.label}
+                  {row.locked ? ' · 已锁' : ''}
+                </dt>
+                <dd>{row.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
+
+      {person.relationships.length > 0 && (
+        <section className="ub-cast-read-card">
+          <div className="ub-cast-read-card-head">
+            <strong>人物关系</strong>
+            <small>{person.relationships.length} 条</small>
+          </div>
+          <div className="ub-cast-read-rows">
+            {person.relationships.map((rel) => (
+              <div key={rel.id} className="ub-cast-read-item">
+                <div className="ub-cast-read-item-top">
+                  <strong>对 {relationshipName(rel, cast)}</strong>
+                  {rel.label && <span className="ub-cast-read-pill">{rel.label}</span>}
+                </div>
+                {(rel.trust || rel.note) && (
+                  <p>{[rel.trust, rel.note].filter(Boolean).join(' · ')}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {(person.knowledgeBoundary || hearingEntries.length > 0 || person.knownFacts.length > 0) && (
+        <section className="ub-cast-read-card">
+          <div className="ub-cast-read-card-head">
+            <strong>所闻与知情边界</strong>
+          </div>
+          <dl className="ub-cast-read-dl">
+            {person.knowledgeBoundary && (
+              <div>
+                <dt>知情边界</dt>
+                <dd>{person.knowledgeBoundary}</dd>
+              </div>
+            )}
+            {hearingEntries.length > 0 && (
+              <div>
+                <dt>亲历所闻（{hearingEntries.length}）</dt>
+                <dd>
+                  {hearingEntries
+                    .map((h) => `${h.actNumber ? `第 ${h.actNumber} 幕 · ` : ''}${h.fact}`)
+                    .join('\n')}
+                </dd>
+              </div>
+            )}
+            {person.knownFacts.length > 0 && (
+              <div>
+                <dt>已知事实</dt>
+                <dd>{person.knownFacts.join('\n')}</dd>
+              </div>
+            )}
+          </dl>
+        </section>
+      )}
+    </div>
+  );
+}
+
 /** A draft stays local to its branch until one explicit save. */
 export function CastStudio(props: CastStudioProps) {
   return <BranchCastStudio key={props.session.id} {...props} />;
@@ -935,45 +1502,92 @@ export function CastStudio(props: CastStudioProps) {
 
 function BranchCastStudio(props: CastStudioProps) {
   const { session, editId, onPortrait, getPortrait } = props;
-  const [initial, setInitial] = useState<CastDossier | undefined>(() =>
-    session.castDossiers?.find((p) => p.id === editId),
+  const [selectedPersonId, setSelectedPersonId] = useState<string | null>(() =>
+    session.castDossiers?.some((p) => p.id === editId) ? (editId ?? null) : null,
   );
+  const [editing, setEditing] = useState(false);
+  const [editInitial, setEditInitial] = useState<CastDossier | undefined>(undefined);
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState('');
   const studio = useRef<HTMLElement>(null);
   const rosterOffset = useRef(0);
+  const selectedPerson = selectedPersonId
+    ? session.castDossiers?.find((p) => p.id === selectedPersonId)
+    : undefined;
+
   useLayoutEffect(() => {
     const body = studio.current?.closest('.st-sheet-body');
-    if (body) body.scrollTop = initial ? 0 : rosterOffset.current;
-  }, [initial]);
-  const open = (person?: CastDossier) => {
+    if (body) body.scrollTop = editing || selectedPerson ? 0 : rosterOffset.current;
+  }, [editing, selectedPerson]);
+
+  const openPerson = (person?: CastDossier) => {
     rosterOffset.current = studio.current?.closest('.st-sheet-body')?.scrollTop ?? 0;
-    setCreating(!person);
-    setInitial(person ?? { ...createCastDossier({ name: '', origin: 'story' }), name: '' });
+    if (!person) {
+      setCreating(true);
+      setSelectedPersonId(null);
+      setEditInitial({ ...createCastDossier({ name: '', origin: 'story' }), name: '' });
+      setEditing(true);
+      return;
+    }
+    setCreating(false);
+    setSelectedPersonId(person.id);
+    setEditInitial(undefined);
+    setEditing(false);
   };
+
   return (
     <section ref={studio} data-testid="cast-dossier-section" className="ub-cast-studio">
-      {!initial && props.suggest && !session.pureTavernMode && session.enableCast !== false &&
-        <PeopleReview session={session} save={props.save} />}
-      {initial ? (
+      {!editing && !selectedPerson && props.onRunAiReview && !session.pureTavernMode && session.enableCast !== false && (
+        <PeopleReview
+          session={session}
+          autoEnabled={props.suggest}
+          hasModel={Boolean(props.hasModel)}
+          onRunAiReview={props.onRunAiReview}
+        />
+      )}
+      {editing && editInitial ? (
         <Editor
           {...props}
-          initial={initial}
+          initial={editInitial}
           creating={creating}
           onDone={(saved) => {
-            if (saved && query.trim()) {
-              setQuery('');
-              rosterOffset.current = 0;
+            if (saved) {
+              if (query.trim()) {
+                setQuery('');
+                rosterOffset.current = 0;
+              }
+              setSelectedPersonId(creating ? null : saved.id);
+              setEditing(false);
+              setEditInitial(undefined);
+              return;
             }
-            setInitial(undefined);
+            setEditing(false);
+            setEditInitial(undefined);
+            if (creating) {
+              setSelectedPersonId(null);
+            }
           }}
+        />
+      ) : selectedPerson ? (
+        <CastReadView
+          person={selectedPerson}
+          cast={session.castDossiers ?? []}
+          getPortrait={getPortrait}
+          onBack={() => setSelectedPersonId(null)}
+          onEnterEdit={() => {
+            setCreating(false);
+            setEditInitial(selectedPerson);
+            setEditing(true);
+          }}
+          onPortrait={onPortrait}
+          onOpenCodex={props.onOpenCodex}
         />
       ) : (
         <Roster
           query={query}
           setQuery={setQuery}
           session={session}
-          onEdit={open}
+          onEdit={openPerson}
           onPortrait={onPortrait}
           getPortrait={getPortrait}
         />

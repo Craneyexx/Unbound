@@ -8,15 +8,31 @@ import {
 } from '@core/theater/fateDice.js';
 import { INTERACTION_MODE_META, type StoryInteractionMode } from '@core/theater/castDossier.js';
 import {
+  DEFAULT_THEATER_TYPOGRAPHY_PREFS,
   resolveStoryWorldPalette,
+  resolveTheaterFontFamily,
+  STORY_DIALOGUE_STYLE_META,
+  STORY_FONT_PRESET_META,
   STORY_READING_DENSITY_META,
   STORY_WORLD_MOTIF_LABELS,
+  type StoryDialogueStyle,
+  type StoryFontPreset,
   type StoryReadingDensity,
   type StoryWorldMotif,
+  type TheaterTypographyPrefs,
 } from '@core/theater/storyVisualTheme.js';
 import { createDataBankDocument, type DataBankDocument } from '@core/theater/dataBankAndRecap.js';
 import { readCanon } from '@ui/tavern/readCanon.js';
-import { usesWorldBook, type TheaterSession } from '@core/theater/sessionStore.js';
+import {
+  DEFAULT_TAVERN_COMPAT_PREFERENCES,
+  resolveGlobalPresetId,
+  type TavernCompatPreferences,
+} from '@core/theater/appPreferences.js';
+import {
+  getWorldBookScopeMeta,
+  usesWorldBook,
+  type TheaterSession,
+} from '@core/theater/sessionStore.js';
 import { withEditedVariables } from '@core/theater/stageActions.js';
 import { SlidingSegmented } from '@ui/components/primitives/index.js';
 import { tactile } from '@ui/feedback/tactileFeedback.js';
@@ -140,54 +156,129 @@ export function StagePreferences({
   panel,
   app,
   onPreviewFateDice,
+  showFloatingBookmark = true,
+  onToggleFloatingBookmark,
+  theaterTypography = DEFAULT_THEATER_TYPOGRAPHY_PREFS,
+  onChangeTypography,
+  onRunAiSpeakerAttribution,
 }: {
   s: TheaterSession;
   panel: 'visual' | 'mode';
   app: TheaterViewProps;
   onPreviewFateDice?: () => void;
+  showFloatingBookmark?: boolean;
+  onToggleFloatingBookmark?: (next: boolean) => void;
+  theaterTypography?: TheaterTypographyPrefs;
+  onChangeTypography?: (next: TheaterTypographyPrefs) => void;
+  onRunAiSpeakerAttribution?: () => Promise<string>;
 }) {
   const { tokens } = useTheme();
   const { busy, error, run } = usePanelWrite();
+  const [speakerJobStatus, setSpeakerJobStatus] = useState('');
+  const [speakerJobBusy, setSpeakerJobBusy] = useState(false);
   const update = (patch: Partial<TheaterSession>) =>
     void run('保存本局设置', () => app.onSaveSession({ ...s, ...patch }));
   if (panel === 'visual') {
     const motif = s.worldMotif ?? 'auto';
     const density = s.readingDensity ?? 'comfortable';
     const visual = STORY_READING_DENSITY_META[density];
+    const isDark = tokens.colorScheme === 'dark';
+    const hasCustomCss = Boolean(tokens.customCss.trim());
+    const effectiveDialogueStyle: StoryDialogueStyle =
+      s.dialogueLayering === false ? 'plain' : theaterTypography.dialogueStyle;
+    const sampleFont = resolveTheaterFontFamily(
+      theaterTypography.fontPreset,
+      tokens.fontReading,
+      tokens.fontUi,
+    );
+    const updateTypo = (patch: Partial<TheaterTypographyPrefs>) => {
+      onChangeTypography?.({ ...theaterTypography, ...patch });
+    };
     const palette = (key: StoryWorldMotif | 'auto') =>
       resolveStoryWorldPalette(
         key,
-        tokens.colorScheme === 'dark',
+        isDark,
         s.canon?.bookTitle ?? s.title,
         s.canon?.excerpt,
       );
     const colors = palette(motif);
+    const sampleBg = theaterTypography.paperSheet
+      ? colors?.surfaceBg ?? tokens.bgElevated
+      : colors?.pageBg ?? tokens.bgCanvas;
+    const sampleNarrativeColor = isDark ? '#C8C4BA' : '#333A36';
+    const sampleDialogueColor = isDark ? '#F3EFE6' : '#141C18';
     return (
       <fieldset disabled={busy} className="st-pref st-stack" data-testid="theater-visual-controls">
+        {hasCustomCss && (
+          <p className="st-pref-meta" data-testid="custom-css-priority-hint">
+            已启用自定义美化 CSS，美化包样式优先级高于默认书页排版。
+          </p>
+        )}
         <div
           className="st-sample"
           style={{
-            background: colors?.pageBg,
+            background: sampleBg,
+            color: sampleNarrativeColor,
+            fontFamily: sampleFont,
+            fontSize: `${theaterTypography.fontSizePx}px`,
             lineHeight: visual.lineHeight,
             paddingInline: visual.paddingX,
+            textAlign: theaterTypography.justifyProse ? 'justify' : 'left',
           }}
         >
           <small>
-            {colors?.label || tokens.name}　{visual.label}
+            {colors?.label || tokens.name}　{visual.label}　{theaterTypography.fontSizePx}px
           </small>
-          雨停了。灯影在水里轻轻晃了一下。
-          <p style={{ marginTop: visual.paraGap }}>
-            身后有人低声问，
-            <span
-              style={
-                s.dialogueLayering === false
-                  ? undefined
-                  : { color: colors?.accent ?? tokens.accentPrimary, fontWeight: 600 }
-              }
-            >
-              “还在等那封信吗？”
-            </span>
+          <p style={{ margin: 0, textIndent: theaterTypography.firstLineIndent ? '2em' : undefined }}>
+            雨停了。灯影在水里轻轻晃了一下，走廊尽头安静得只剩呼吸声。
           </p>
+          {effectiveDialogueStyle === 'script' ? (
+            <>
+              <div
+                className="st-speech-block"
+                style={{ margin: `${visual.paraGap} 0 0` }}
+                data-speaker-accent={0}
+              >
+                <div className="st-speech-head">
+                  <span className="st-speech-seal">林</span>
+                  <span className="st-speech-name">林晚</span>
+                </div>
+                <p className="st-speech-body">
+                  <span className="st-dialogue">“还在等那封信吗？”</span>
+                </p>
+              </div>
+              <p style={{ margin: `${visual.paraGap} 0 0`, textIndent: theaterTypography.firstLineIndent ? '2em' : undefined }}>
+                她压低声音，指尖轻点窗台。
+              </p>
+            </>
+          ) : (
+            <p
+              style={{
+                margin: `${visual.paraGap} 0 0`,
+                textIndent: theaterTypography.firstLineIndent ? '2em' : undefined,
+              }}
+            >
+              身后有人低声问，
+              <span
+                style={
+                  effectiveDialogueStyle === 'plain'
+                    ? undefined
+                    : {
+                        color: sampleDialogueColor,
+                        fontWeight: 560,
+                        background:
+                          effectiveDialogueStyle === 'editorial'
+                            ? colors?.quoteTint ?? 'rgba(33, 99, 86, 0.05)'
+                            : undefined,
+                        borderRadius: effectiveDialogueStyle === 'editorial' ? '3px' : undefined,
+                        paddingInline: effectiveDialogueStyle === 'editorial' ? '2px' : undefined,
+                      }
+                }
+              >
+                “还在等那封信吗？”
+              </span>
+            </p>
+          )}
         </div>
         <div className="st-pref-motifs" data-testid="motif-grid" role="group" aria-label="题材氛围">
           {motifs.map((k) => {
@@ -224,21 +315,158 @@ export function StagePreferences({
             );
           })}
         </div>
-        <Choice
-          name="排版疏密"
-          id="density"
-          values={['compact', 'comfortable', 'relaxed'] as StoryReadingDensity[]}
-          selected={density}
-          choose={(readingDensity) => update({ readingDensity })}
-          label={(k) => STORY_READING_DENSITY_META[k].label}
-        />
-        <Toggle
-          id="dialogue"
-          label="突出对白"
-          detail="按引号为人物对白着色，保留原文。"
-          checked={s.dialogueLayering !== false}
-          onChange={(dialogueLayering) => update({ dialogueLayering })}
-        />
+        {onChangeTypography && (
+          <>
+            <label className="st-range-row" data-testid="stage-font-size-control">
+              <span className="st-range-head">
+                <strong>正文字号</strong>
+                <small>{theaterTypography.fontSizePx} px</small>
+              </span>
+              <input
+                type="range"
+                className="st-range-input"
+                min={15}
+                max={22}
+                step={0.5}
+                value={theaterTypography.fontSizePx}
+                data-testid="range-stage-font-size"
+                onChange={(e) => updateTypo({ fontSizePx: Number(e.target.value) })}
+              />
+            </label>
+            <Choice
+              name="正文呈现"
+              id="dialogue-style"
+              values={['script', 'editorial', 'plain'] as StoryDialogueStyle[]}
+              selected={effectiveDialogueStyle}
+              choose={(dialogueStyle) => {
+                updateTypo({ dialogueStyle });
+                const wantLayered = dialogueStyle !== 'plain';
+                if ((s.dialogueLayering !== false) !== wantLayered) {
+                  update({ dialogueLayering: wantLayered });
+                }
+              }}
+              label={(k) => STORY_DIALOGUE_STYLE_META[k].label}
+            />
+          </>
+        )}
+        <details className="st-pref-fold" data-testid="stage-visual-details-fold">
+          <summary data-testid="btn-toggle-visual-details">
+            版式与书签细节
+          </summary>
+          <div className="st-pref-fold-body">
+            <Choice
+              name="排版疏密"
+              id="density"
+              values={['compact', 'comfortable', 'relaxed'] as StoryReadingDensity[]}
+              selected={density}
+              choose={(readingDensity) => update({ readingDensity })}
+              label={(k) => STORY_READING_DENSITY_META[k].label}
+            />
+            {onChangeTypography && (
+              <>
+                <Choice
+                  name="正文字体"
+                  id="stage-font-preset"
+                  values={['serif', 'fangsong', 'sans'] as StoryFontPreset[]}
+                  selected={theaterTypography.fontPreset}
+                  choose={(fontPreset) => updateTypo({ fontPreset })}
+                  label={(k) => STORY_FONT_PRESET_META[k].label}
+                />
+                <Toggle
+                  id="paper-sheet"
+                  label="精装书页承载"
+                  detail="桌面端居中温润纸面，氛围色退至四周留白。"
+                  checked={theaterTypography.paperSheet}
+                  onChange={(paperSheet) => updateTypo({ paperSheet })}
+                />
+                <Toggle
+                  id="first-line-indent"
+                  label="中文首行缩进"
+                  detail="仅缩进普通叙述段，保留对白起首与列表整齐。"
+                  checked={theaterTypography.firstLineIndent}
+                  onChange={(firstLineIndent) => updateTypo({ firstLineIndent })}
+                />
+                <Toggle
+                  id="justify-prose"
+                  label="正文两端对齐"
+                  detail="消除右侧锯齿参差，呈现出版物级版面。"
+                  checked={theaterTypography.justifyProse}
+                  onChange={(justifyProse) => updateTypo({ justifyProse })}
+                />
+                {!s.pureTavernMode && (
+                  <>
+                    <Toggle
+                      id="ai-speaker-attribution"
+                      label="AI 辅助识别说话人"
+                      detail="用摘要模型后台识别台词归属，补全代词与新出场人物。"
+                      checked={theaterTypography.aiSpeakerAttribution}
+                      onChange={(aiSpeakerAttribution) => updateTypo({ aiSpeakerAttribution })}
+                    />
+                    {onRunAiSpeakerAttribution && (
+                      <div className="st-row" style={{ alignItems: 'center', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="ub-btn"
+                          data-testid="btn-run-ai-speaker-attribution"
+                          disabled={speakerJobBusy}
+                          onClick={() => {
+                            setSpeakerJobBusy(true);
+                            setSpeakerJobStatus('正在执行 3 合 1 幕后整理…');
+                            void onRunAiSpeakerAttribution()
+                              .then((msg) => setSpeakerJobStatus(msg))
+                              .catch(() => setSpeakerJobStatus('整理失败，正文不受影响。'))
+                              .finally(() => setSpeakerJobBusy(false));
+                          }}
+                        >
+                          {speakerJobBusy ? '整理中…' : '整理本幕（人物/场记/说话人）'}
+                        </button>
+                        {speakerJobStatus && (
+                          <small className="ub-muted">{speakerJobStatus}</small>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+            {onToggleFloatingBookmark && (
+              <Toggle
+                id="show-floating-bookmark"
+                label="显示剧场悬浮书签"
+                detail="右侧贴边快捷栏；装有其他预设悬浮球时可关闭。"
+                checked={showFloatingBookmark}
+                onChange={onToggleFloatingBookmark}
+              />
+            )}
+            {app.onUpdateTavernCompat && (
+              <Toggle
+                id="opening-curtain"
+                label="开局序幕动效"
+                detail="新开故事首幕展示 1.2 秒轻启幕布，轻点即可跳过。"
+                checked={(app.tavernCompat?.openingCurtainEnabled ?? true) !== false}
+                onChange={(openingCurtainEnabled) => {
+                  void app.onUpdateTavernCompat!({ openingCurtainEnabled });
+                }}
+              />
+            )}
+            {onChangeTypography && (
+              <div className="st-pref-actions">
+                <button
+                  type="button"
+                  className="st-text"
+                  data-testid="btn-reset-stage-typography"
+                  onClick={() => {
+                    tactile.select();
+                    onChangeTypography({ ...DEFAULT_THEATER_TYPOGRAPHY_PREFS });
+                    if (s.dialogueLayering === false) update({ dialogueLayering: true });
+                  }}
+                >
+                  还原默认排版
+                </button>
+              </div>
+            )}
+          </div>
+        </details>
         <WriteError message={error} />
       </fieldset>
     );
@@ -248,18 +476,37 @@ export function StagePreferences({
   const fate = s.fateDiceConfig ?? DEFAULT_FATE_DICE_CONFIG;
   const last = s.lastFateOutcome;
   const mode = s.interactionMode ?? 'roleplay';
+  const compat = app.tavernCompat ?? DEFAULT_TAVERN_COMPAT_PREFERENCES;
+  const globalPresetId = resolveGlobalPresetId(compat, app.presets);
+  const updateCompat = (patch: Partial<TavernCompatPreferences>, legacyFallback?: Partial<TheaterSession>) => {
+    if (app.onUpdateTavernCompat) {
+      void run('保存全局设置', async () => {
+        await app.onUpdateTavernCompat!(patch);
+      });
+    } else if (legacyFallback) {
+      update(legacyFallback);
+    }
+  };
+  const activeWorldCount = app.worldBooks.filter((w) => w.enabled && usesWorldBook(s, w)).length;
   return (
     <fieldset className="st-stack st-pref" disabled={busy}>
+      <p className="ub-muted st-pref-global-hint" data-testid="stage-global-settings-hint">
+        预设、世界书与增强开关全局同步；角色卡与互动方式仅作用于本局。
+      </p>
       <div className="st-pair">
         <label>
-          当前预设
+          对话预设
           <select
             className="ub-select"
-            value={s.presetId}
-            onChange={(e) => update({ presetId: e.target.value })}
+            data-testid="select-global-preset"
+            value={globalPresetId}
+            onChange={(e) =>
+              updateCompat(
+                { activePresetId: e.target.value },
+                { presetId: e.target.value },
+              )
+            }
           >
-            {!app.presets.some(p => p.id === s.presetId) &&
-              <option disabled value={s.presetId}>原预设不可用，请重新选择</option>}
             {app.presets.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -293,37 +540,69 @@ export function StagePreferences({
       </div>
       {app.worldBooks.length > 0 && (
         <details className="st-pref-worlds" data-testid="stage-worlds">
-          <summary>世界书 · {app.worldBooks.filter(w => w.enabled && usesWorldBook(s, w)).length} 本生效</summary>
-          <Toggle id="follow-worlds" label="跟随工坊启用" detail="原著蒸馏只跟随同书已读范围。关闭跟随可手动选书。"
-            checked={s.worldBookPolicy === 'all' || (!s.worldBookPolicy && !s.enabledWorldBookIds.length)}
-            onChange={all => update({ worldBookPolicy: all ? 'all' : 'selected',
-              enabledWorldBookIds: all ? [] : app.worldBooks.filter(w => w.enabled && usesWorldBook(s,w)).map(w => w.id) })} />
-          {!(s.worldBookPolicy === 'all' || (!s.worldBookPolicy && !s.enabledWorldBookIds.length)) &&
-            app.worldBooks.map(w => <Toggle key={w.id} id={'world-' + w.id} label={w.name}
-              detail={!w.enabled ? '已在工坊停用，本局暂不注入。' : w.raw?.source==='unbound-book-distiller' ?
-                '手动选用会将这本书的设定交给模型，不再按本局原著、进度或纯酒馆模式过滤。' : undefined}
-              checked={usesWorldBook(s, w)}
-              onChange={on => {
-                // Legacy lists may include distilled books filtered by the current
-                // reading position. A different toggle must not opt them back in.
-                const chosen = new Set(s.worldBookPolicy === 'selected' ? s.enabledWorldBookIds :
-                  app.worldBooks.filter(book => usesWorldBook(s, book)).map(book => book.id));
-                if (on) chosen.add(w.id);
-                else chosen.delete(w.id);
-                update({ worldBookPolicy: 'selected', enabledWorldBookIds: [...chosen] });
-              }} />)}
+          <summary>
+            世界书 · 本局生效 {activeWorldCount} / 共 {app.worldBooks.length} 本
+          </summary>
+          <p className="ub-muted">
+            普通世界书为全局开关；原著拆书/蒸馏世界书即使保持开启，也仅在对应原著的穿书局生效，绝不串入其他书或纯酒馆。
+          </p>
+          {app.worldBooks.map((w) => {
+            const scope = getWorldBookScopeMeta(w);
+            const activeHere = usesWorldBook(s, w) && w.enabled;
+            const detail =
+              scope.kind === 'canon-deconstruction'
+                ? activeHere
+                  ? '原著专属 · 已随本原著自动生效（不串入其他书）'
+                  : w.enabled
+                    ? '原著专属 · 属于其他原著或纯酒馆，当前局已自动隔离'
+                    : '原著专属 · 已停用（开启后仅在对应原著生效）'
+                : scope.kind === 'canon-distill'
+                  ? activeHere
+                    ? '原著蒸馏书 · 已按同书已读进度自动生效'
+                    : w.enabled
+                      ? '原著蒸馏书 · 非同书或超出已读范围，当前局已自动隔离'
+                      : '原著蒸馏书 · 已停用'
+                  : activeHere
+                    ? '全局启用中'
+                    : '已全局停用';
+            return (
+              <Toggle
+                key={w.id}
+                id={'world-' + w.id}
+                label={w.name}
+                detail={detail}
+                checked={w.enabled}
+                onChange={(enabled) =>
+                  void run('更新世界书开关', async () => {
+                    await app.workspace.saveWorldBook({ ...w, enabled });
+                    await app.onReloadWorldBooks?.();
+                  })
+                }
+              />
+            );
+          })}
         </details>
       )}
       <Toggle
         id="pure-tavern"
         label="纯酒馆模式"
-        detail="按预设与角色卡续写，暂停未完增强提示。"
+        detail="开启后严格按预设与角色卡续写，暂停未完增强功能。"
         checked={pure}
-        onChange={(pureTavernMode) => update({ pureTavernMode })}
+        onChange={(pureTavernMode) =>
+          updateCompat(
+            { defaultPureTavernMode: pureTavernMode },
+            { pureTavernMode },
+          )
+        }
       />
-      <fieldset disabled={pure} data-testid="fate-dice-section">
+      {pure ? (
+        <p className="ub-muted st-pref-pure-note" data-testid="pure-tavern-collapsed-note">
+          纯酒馆模式已开启，未完增强选项已自动收起。关闭后可调整互动方式、命运骰子与防吃书增强。
+        </p>
+      ) : (
+      <div className="st-stack" data-testid="fate-dice-section">
         <Choice
-          name="互动模式"
+          name="互动方式"
           id="mode"
           selected={mode}
           values={Object.keys(INTERACTION_MODE_META) as StoryInteractionMode[]}
@@ -334,9 +613,14 @@ export function StagePreferences({
         <Toggle
           id="fate-dice"
           label="命运骰子"
-          detail="随本次续写一起判定，无额外请求。"
+          detail="随续写一起判定，无额外请求。"
           checked={fate.enabled}
-          onChange={(enabled) => update({ fateDiceConfig: { ...fate, enabled } })}
+          onChange={(enabled) =>
+            updateCompat(
+              { defaultFateDice: enabled },
+              { fateDiceConfig: { ...fate, enabled } },
+            )
+          }
         />
         {fate.enabled && (
           <div className="st-pref-intensity">
@@ -346,7 +630,12 @@ export function StagePreferences({
               values={['hybrid', 'aiRealismOnly'] as const}
               selected={fate.mode}
               label={(k) => (k === 'hybrid' ? '命运偏折' : '纯现实推演')}
-              choose={(nextMode) => update({ fateDiceConfig: { ...fate, mode: nextMode } })}
+              choose={(nextMode) =>
+                updateCompat(
+                  { defaultFateMode: nextMode },
+                  { fateDiceConfig: { ...fate, mode: nextMode } },
+                )
+              }
             />
             {fate.mode === 'hybrid' && (
               <>
@@ -356,7 +645,12 @@ export function StagePreferences({
                   values={Object.keys(FATE_INTENSITY_META) as FateIntensity[]}
                   selected={fate.intensity}
                   label={(k) => FATE_INTENSITY_META[k].title}
-                  choose={(intensity) => update({ fateDiceConfig: { ...fate, intensity } })}
+                  choose={(intensity) =>
+                    updateCompat(
+                      { defaultFateIntensity: intensity },
+                      { fateDiceConfig: { ...fate, intensity } },
+                    )
+                  }
                 />
                 <div className="st-row" style={{ alignItems: 'center', gap: 10 }}>
                   <span className="ub-muted" style={{ whiteSpace: 'nowrap' }}>
@@ -401,8 +695,56 @@ export function StagePreferences({
                   </button>
                 </div>
                 <p className="ub-muted">{FATE_INTENSITY_META[fate.intensity].detail}</p>
+                {(() => {
+                  const decisionProfile =
+                    compat.defaultFateDecisionEnabled && compat.defaultFateDecisionProfileId
+                      ? app.profiles.find(
+                          (p) =>
+                            p.enabled &&
+                            (p.purpose ?? 'chat') === 'chat' &&
+                            p.id === compat.defaultFateDecisionProfileId,
+                        )
+                      : compat.defaultFateDecisionEnabled
+                        ? app.profiles.find((p) => p.enabled && (p.purpose ?? 'chat') === 'chat')
+                        : undefined;
+                  const decisionLabel = decisionProfile
+                    ? `${decisionProfile.label} (${decisionProfile.model})`
+                    : '本机情境判定';
+                  return (
+                    <div
+                      className="st-row"
+                      data-testid="fate-decision-summary-row"
+                      style={{
+                        marginTop: 6,
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <span className="ub-muted" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        智能裁决 ·{' '}
+                        <strong style={{ color: 'var(--ub-text-primary)', fontWeight: 600 }}>
+                          {decisionLabel}
+                        </strong>
+                      </span>
+                      <button
+                        type="button"
+                        className="st-text"
+                        data-testid="btn-go-decision-route"
+                        style={{ flex: 'none', fontSize: 12, padding: '2px 4px', whiteSpace: 'nowrap' }}
+                        onClick={() => {
+                          tactile.tap();
+                          app.onGoSettings();
+                        }}
+                      >
+                        去模型路由配置 →
+                      </button>
+                    </div>
+                  );
+                })()}
                 {onPreviewFateDice && (
-                  <div className="st-row">
+                  <div className="st-row" style={{ marginTop: 10 }}>
                     <button
                       type="button"
                       className="ub-btn"
@@ -441,21 +783,41 @@ export function StagePreferences({
           id="canon-recall"
           label="原著防剧透召回"
           checked={s.enableCanonRecall !== false}
-          onChange={(enableCanonRecall) => update({ enableCanonRecall })}
+          onChange={(enableCanonRecall) =>
+            updateCompat({ defaultCanonRecall: enableCanonRecall }, { enableCanonRecall })
+          }
         />
         <Toggle
           id="memory-ledger"
           label="分支连续记忆"
           checked={s.enableMemoryLedger !== false}
-          onChange={(enableMemoryLedger) => update({ enableMemoryLedger })}
+          onChange={(enableMemoryLedger) =>
+            updateCompat({ defaultMemoryLedger: enableMemoryLedger }, { enableMemoryLedger })
+          }
         />
         <Toggle
           id="cast"
-          label="带入人物档案与主讲"
+          label="人物档案与主讲"
           checked={s.enableCast !== false}
-          onChange={(enableCast) => update({ enableCast })}
+          onChange={(enableCast) =>
+            updateCompat({ defaultCastDossier: enableCast }, { enableCast })
+          }
         />
-      </fieldset>
+        <Toggle
+          id="group-chat-mode"
+          label="多角色群聊栏"
+          detail="开启后在输入框上方显示主讲、轮换与排轮次入口。"
+          checked={s.groupChatMode === true}
+          onChange={(groupChatMode) =>
+            update(
+              groupChatMode
+                ? { groupChatMode: true, enableCast: true }
+                : { groupChatMode: false, activeSpeakerCastId: null },
+            )
+          }
+        />
+      </div>
+      )}
       <WriteError message={error} />
     </fieldset>
   );
@@ -811,6 +1173,7 @@ export function StageVars({
   const entries = Object.entries(vars);
   const { busy, error, run, clearError } = usePanelWrite();
   const [editing, setEditing] = useState<{ key: string; value: string }>();
+  const [formOpen, setFormOpen] = useState(false);
   const [key, setKey] = useState('');
   const [value, setValue] = useState('');
   const [pendingLoad, setPendingLoad] = useState<{ k: string; v: string } | null>(null);
@@ -827,6 +1190,7 @@ export function StageVars({
     setPendingLoad(null);
     setKey('');
     setValue('');
+    setFormOpen(false);
     clearError();
   }
 
@@ -835,6 +1199,7 @@ export function StageVars({
     setEditing({ key: k, value: v });
     setKey(k);
     setValue(v);
+    setFormOpen(true);
     clearError();
     valueField.current?.focus();
   }
@@ -889,76 +1254,26 @@ export function StageVars({
           </div>
         </div>
       )}
-      <div className="st-pref-fields">
-        <div className="st-pref-pair">
-          <label>
-            变量名
-            <input
-              className="ub-input"
-              data-testid="input-var-key"
-              placeholder="如「天气」"
-              autoCapitalize="off"
-              spellCheck={false}
-              readOnly={busy}
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-            />
-          </label>
-          <label>
-            变量值
-            <textarea
-              ref={valueField}
-              rows={1}
-              className="ub-textarea"
-              data-testid="input-var-val"
-              placeholder="如「夜雨」"
-              readOnly={busy}
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-            />
-          </label>
-        </div>
-        {duplicate && (
-          <p className="st-pref-error" role="alert">
-            这个名字已经使用。请换一个名字，或点选下方变量进行编辑。
-          </p>
-        )}
-        {changed && (
-          <p className="st-pref-error" role="alert">
-            原值已变更。请复制当前输入，重新载入变量后再修改。
-          </p>
-        )}
-        <WriteError message={error} />
-        <div className="st-pref-actions">
-          <span className="st-pref-meta">
-            {editing ? '编辑「' + editing.key + '」' : '仅在本局中生效。'}
-          </span>
-          {(editing || dirty) && (
-            <button
-              type="button"
-              className="st-text"
-              data-testid="btn-cancel-edit-var"
-              disabled={busy}
-              onClick={reset}
-            >
-              取消
-            </button>
-          )}
-          <button
-            type="button"
-            className="ub-btn ub-btn-primary ub-btn-pill"
-            data-testid="btn-add-var"
-            disabled={!canSave}
-            onClick={save}
-          >
-            {!editing && <Icon name="plus" size={16} />}
-            {editing ? '保存修改' : '添加变量'}
-          </button>
-        </div>
+      <div className="st-pref-actions" style={{ justifyContent: 'space-between' }}>
+        <span className="st-pref-meta">
+          {entries.length > 0 ? `共 ${entries.length} 项本局变量` : '本局暂无自定义变量'}
+        </span>
+        <button
+          type="button"
+          className="ub-btn ub-btn-pill"
+          data-testid="btn-toggle-var-editor"
+          aria-expanded={formOpen}
+          disabled={busy}
+          onClick={() => {
+            if (formOpen && !dirty) reset();
+            else setFormOpen((prev) => !prev);
+          }}
+        >
+          {formOpen ? '收起' : '+ 新增变量'}
+        </button>
       </div>
       {entries.length > 0 && (
         <div className="st-pref-list">
-          <h4>已保存 {entries.length} 项</h4>
           {entries.map(([k, v]) => (
             <div key={k} className="st-pref-var">
               <button
@@ -984,6 +1299,73 @@ export function StageVars({
               />
             </div>
           ))}
+        </div>
+      )}
+      {formOpen && (
+        <div className="st-pref-fields">
+          <div className="st-pref-pair">
+            <label>
+              变量名
+              <input
+                className="ub-input"
+                data-testid="input-var-key"
+                placeholder="如「天气」"
+                autoCapitalize="off"
+                spellCheck={false}
+                readOnly={busy}
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+              />
+            </label>
+            <label>
+              变量值
+              <textarea
+                ref={valueField}
+                rows={1}
+                className="ub-textarea"
+                data-testid="input-var-val"
+                placeholder="如「夜雨」"
+                readOnly={busy}
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+              />
+            </label>
+          </div>
+          {duplicate && (
+            <p className="st-pref-error" role="alert">
+              这个名字已经使用。请换一个名字，或点选上方变量进行编辑。
+            </p>
+          )}
+          {changed && (
+            <p className="st-pref-error" role="alert">
+              原值已变更。请复制当前输入，重新载入变量后再修改。
+            </p>
+          )}
+          <WriteError message={error} />
+          <div className="st-pref-actions">
+            <span className="st-pref-meta">
+              {editing ? '编辑「' + editing.key + '」' : '仅在本局中生效。'}
+            </span>
+            <button
+              type="button"
+              className="st-text"
+              data-testid="btn-cancel-edit-var"
+              disabled={busy}
+              onClick={reset}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="ub-btn ub-btn-primary ub-btn-pill"
+              data-testid="btn-add-var"
+              disabled={!canSave}
+              onClick={save}
+            >
+              {!editing && <Icon name="plus" size={16} />}
+              {editing ? '保存修改' : '添加变量'}
+            </button>
+          </div>
         </div>
       )}
     </div>

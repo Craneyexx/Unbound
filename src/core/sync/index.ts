@@ -1,0 +1,113 @@
+export {
+  ArchiveBundleTransport,
+  exportUnboundBundle,
+  importUnboundBundle,
+  isUnboundBundleBytes,
+} from './archiveBundleTransport.js';
+export {
+  base64ToBytes,
+  blindBlobHash,
+  bytesToBase64,
+  createE2eeVault,
+  decryptChunkedBytes,
+  DEFAULT_E2EE_CHUNK_BYTES,
+  DEFAULT_PBKDF2_ITERATIONS,
+  encryptChunkedBytes,
+  EncryptedSyncTransport,
+  formatRecoveryKey,
+  isUbe2Ciphertext,
+  parseRecoveryKey,
+  rewrapE2eePassphrase,
+  SyncLockedError,
+  SyncPassphraseError,
+  unlockE2eeWithPassphrase,
+  unlockE2eeWithRecoveryKey,
+  type SyncCryptoSession,
+} from './e2ee.js';
+export {
+  BearerHttpSyncTransport,
+  clearBearerSyncToken,
+  createDefaultBearerSyncConfig,
+  DEFAULT_LAN_VAULT_SLOT,
+  DEFAULT_R2_VAULT_SLOT,
+  formatLanPairingCode,
+  parseLanPairingCode,
+  storeBearerSyncToken,
+  type BearerSyncConfig,
+} from './httpSyncTransport.js';
+export {
+  normalizeBearerSyncConfig,
+  normalizeWebDavSyncConfig,
+  SyncSessionController,
+  type SyncChannelId,
+} from './syncConfigStore.js';
+export {
+  SyncScheduler,
+  type SyncSchedulerOptions,
+  type SyncSchedulerPhase,
+  type SyncSchedulerSnapshot,
+} from './syncScheduler.js';
+export {
+  clearWebDavCredentials,
+  DEFAULT_WEBDAV_SYNC_CONFIG,
+  DEFAULT_WEBDAV_VAULT_SLOT,
+  normalizeWebDavBaseUrl,
+  storeWebDavCredentials,
+  WebDavSyncTransport,
+  type WebDavConnectionCheckResult,
+  type WebDavSyncConfig,
+} from './webdavTransport.js';
+export {
+  commonMessagePrefixLength,
+  computeSyncForkSessionId,
+  isMessagePrefix,
+  mergeBookRecord,
+  mergeGlobalVars,
+  mergeReadingTimeLedger,
+  mergeTheaterSession,
+  remoteWinsLww,
+} from './conflictMerge.js';
+export {
+  CORE_SYNC_COLLECTIONS,
+  deleteLogicalPayload,
+  extractEntityFileRefs,
+  INTERNAL_SYNC_COLLECTIONS,
+  isIncludedInScope,
+  isLightweightBlobKind,
+  isSafeRelativeAssetPath,
+  isTrackedForSync,
+  listSyncableCollections,
+  readLogicalPayload,
+  sanitizeModelProfileForSync,
+  SYNC_BLOBS_COL,
+  SYNC_CONFIG_COL,
+  SYNC_META_COL,
+  SYNC_TOMBSTONES_COL,
+  SYNCABLE_SETTING_IDS,
+  WORKSHOP_MANAGED_COLLECTIONS,
+  writeLogicalPayload,
+} from './registry.js';
+export { bytesToHex, canonicalJson, sha256BytesPure, sha256Hex, sha256HexPure, sha256Json } from './sha256.js';
+export { createMemorySyncTransport, SyncEngine, type SyncOptions } from './syncEngine.js';
+export { syncEntityKey, TrackedStoragePort } from './trackedStorage.js';
+export {
+  DEFAULT_SYNC_SCOPE,
+  SYNC_DELTA_FORMAT,
+  SYNC_MANIFEST_FORMAT,
+  type SyncBlobIndexEntry,
+  type SyncBlobKind,
+  type SyncBlobRef,
+  type SyncConflictNotice,
+  type SyncDeltaBatch,
+  type SyncEncryptionHeader,
+  type SyncEntityRecord,
+  type SyncManifest,
+  type SyncManifestBatchMeta,
+  type SyncManifestIndexEntry,
+  type SyncMetaRecord,
+  type SyncRunReport,
+  type SyncScopeConfig,
+  type SyncTombstoneRecord,
+  type SyncTransport,
+  type SyncTransportKind,
+} from './types.js';

@@ -3,7 +3,7 @@
  * Everything inside `src/core/` MUST stay pure TypeScript with zero React, DOM, or Capacitor imports.
  */
 
-export type StorageBackendKind = 'capacitor-sqlite' | 'web-indexeddb' | 'memory';
+export type StorageBackendKind = 'capacitor-sqlite' | 'tauri-sqlite' | 'web-indexeddb' | 'memory';
 
 export interface StorageRecord {
   id: string;
@@ -22,7 +22,7 @@ export interface StoragePort {
   count(collection: string): Promise<number>;
 }
 
-export type FileBackendKind = 'capacitor-filesystem' | 'web-indexeddb' | 'memory';
+export type FileBackendKind = 'capacitor-filesystem' | 'tauri-filesystem' | 'web-indexeddb' | 'memory';
 
 export interface FileEntryMeta {
   path: string;
@@ -43,13 +43,28 @@ export interface FilePort {
   list(prefix?: string): Promise<FileEntryMeta[]>;
 }
 
-export type StreamHttpBackendKind = 'capacitor-unbound-bridge' | 'web-dev-proxy' | 'mock';
+export type StreamHttpBackendKind = 'capacitor-unbound-bridge' | 'tauri-native' | 'web-dev-proxy' | 'mock';
+
+export type StreamHttpMethod =
+  | 'GET'
+  | 'POST'
+  | 'PUT'
+  | 'PATCH'
+  | 'DELETE'
+  | 'HEAD'
+  | 'MKCOL'
+  | 'PROPFIND'
+  | 'OPTIONS';
 
 export interface StreamHttpRequest {
   url: string;
-  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  method?: StreamHttpMethod;
   headers?: Record<string, string>;
   body?: string;
+  /** Default `'utf8'` for JSON/XML/text; `'base64'` for binary uploads (e.g. WebDAV blobs). */
+  requestEncoding?: 'utf8' | 'base64';
+  /** Default `'utf8'` for text/SSE/JSON; `'base64'` for binary audio/media/blob endpoints. */
+  responseEncoding?: 'utf8' | 'base64';
   timeoutMs?: number;
 }
 
@@ -79,6 +94,7 @@ export interface StreamHttpPort {
 export type SecretVaultBackendKind =
   | 'ios-keychain'
   | 'android-keystore'
+  | 'windows-credential-manager'
   | 'web-dev-isolated'
   | 'memory';
 
@@ -90,7 +106,12 @@ export interface SecretVaultInfo {
 
 export interface SecretVaultPort {
   getInfo(): Promise<SecretVaultInfo>;
-  setSecret(key: string, value: string): Promise<void>;
+  setSecret(key: string, value: string, options?: { allowedOrigin?: string | null }): Promise<void>;
+  copySecret?(
+    fromKey: string,
+    toKey: string,
+    options?: { allowedOrigin?: string | null },
+  ): Promise<boolean>;
   getSecret(key: string): Promise<string | null>;
   deleteSecret(key: string): Promise<void>;
   listKeys(): Promise<string[]>;
@@ -101,4 +122,5 @@ export interface AppRuntimePorts {
   files: FilePort;
   http: StreamHttpPort;
   vault: SecretVaultPort;
+  syncTracker?: import('@core/sync/trackedStorage.js').TrackedStoragePort;
 }

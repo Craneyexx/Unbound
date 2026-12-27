@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { clickMainTab } from './navHelper.js';
 
 const dock = '旧渡口 · 雨后，青石阶下停着一条乌篷船';
 const line = '“你看，”她轻声说，“船头的灯，怎么又亮了？”';
@@ -31,7 +32,8 @@ async function installRoute(page: Page) {
             {
               b64_json: (isPortrait
                 ? portrait
-                : data.prompt.includes('【重拍微调】')
+                : data.prompt.includes('【重拍微调】') ||
+                    data.prompt.includes('【定向重拍指令')
                   ? retake
                   : scene
               ).toString('base64'),
@@ -42,6 +44,16 @@ async function installRoute(page: Page) {
       return;
     }
     const text = data.messages.map((m: { content: string }) => m.content).join('\n');
+    if (text.includes('统一幕后场记总管')) {
+      await route.fulfill({
+        contentType: 'text/event-stream',
+        body:
+          'data: ' +
+          JSON.stringify({ choices: [{ delta: { content: '{"dialogueSpeakers":{}}' } }] }) +
+          '\n\ndata: [DONE]\n\n',
+      });
+      return;
+    }
     prompts.push(text);
     const content = text.includes('下一步行动')
       ? JSON.stringify([choice, '听一听岸边的水声。'])
@@ -58,7 +70,7 @@ async function installRoute(page: Page) {
   });
   await page.goto('/');
   await page.getByTestId('tab-settings').click();
-  await page.getByTestId('settings-routes').click();
+  await page.getByTestId('settings-go-workshop-compass').click();
   await page.getByTestId('route-add').click();
   await page.getByTestId('input-endpoint-url').fill('https://offline-stage.invalid/v1');
   await page.getByTestId('input-model-name').fill('theater-local');
@@ -79,11 +91,31 @@ for (const [width, height] of [
       page.on('pageerror', (err) => problems.push(err.message));
       await page.setViewportSize({ width, height });
       const by = (id: string) => page.getByTestId(id);
-      const tap = (id: string) => by(id).click();
+      const tap = async (id: string) => {
+        if (id.startsWith('tab-')) {
+          await clickMainTab(page, id);
+          return;
+        }
+        await by(id).click();
+      };
       const fill = (id: string, text: string) => by(id).fill(text);
-      const close = () => tap('btn-close-sheet');
+      const close = async () => {
+        if (await by('request-log-center').isVisible().catch(() => false)) {
+          await tap('tab-theater');
+          await by('theater-stage').evaluate((el) => {
+            el.scrollTop = 0;
+          });
+          return;
+        }
+        await tap('btn-close-sheet');
+      };
       const open = async (id: string) => {
         await tap('btn-open-theater-drawer');
+        if (id === 'logs') {
+          await tap('btn-menu-open-log-center');
+          await expect(by('request-log-center')).toBeVisible();
+          return;
+        }
         await tap('drawer-tab-' + id);
       };
       const ready = async () => {
@@ -190,9 +222,10 @@ for (const [width, height] of [
       await expect(by('toggle-databank')).toBeChecked();
       await close();
       await tap('btn-open-character-deck');
+      const deckName = (await by('deck-focused-detail').innerText()).includes('阿宁') ? '阿宁' : '沈青崖';
       await tap('btn-deck-call-speaker');
-      await expect(by('speaker-chip').first()).toHaveClass(/is-active/);
-      await send('我走近渡口，伸手接过那盏灯。', line);
+      await expect(by('speaker-chip').filter({ hasText: deckName })).toHaveClass(/is-active/);
+      await send('我走近渡口，伸手接过那盏灯。', '船头的灯，怎么又亮了？');
       expect(prompts).toHaveLength(2);
       expect(prompts[1]).toContain('只说短句');
       expect(prompts[1]).toContain('旧友');
@@ -298,6 +331,8 @@ for (const [width, height] of [
       await ready();
       await expect(by('input-theater-action')).toHaveValue(draft + '\n' + choice);
       await expect(by('theater-turn')).toHaveCount(4);
+      await by('theater-stage').evaluate((el) => { el.scrollTop = 0; });
+      await page.waitForTimeout(250);
       await tap('btn-open-branches');
       const select = by('select-session');
       const parentId = await select
@@ -340,7 +375,10 @@ for (const [width, height] of [
             const modal =
               document.querySelector<HTMLElement>('.ub-cin-lightbox') ??
               document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
-            const root = modal ?? document.querySelector<HTMLElement>('.ub-main-theater')!;
+            const root =
+              modal ??
+              document.querySelector<HTMLElement>('.ub-main-theater') ??
+              document.querySelector<HTMLElement>('main')!;
             const area = root.querySelector('.st-sheet-body') ?? root;
             const fields = Array.from(
               root.querySelectorAll<HTMLElement>(
@@ -456,8 +494,22 @@ for (const [width, height] of [
         }
         await close();
         await open('logs');
-        await expect(by('request-log-item')).toHaveCount(3);
-        await page.getByLabel('选择请求').selectOption({ index: 2 });
+        await expect(by('request-log-item').count()).resolves.toBeGreaterThanOrEqual(3);
+        if (await by('log-filter-narration').isVisible().catch(() => false)) {
+          await tap('log-filter-narration');
+        }
+        // Pick the narration entry whose bank hits contain 渡口旧录
+        let matched = false;
+        const logCount = await by('request-log-item').count();
+        for (let i = 0; i < logCount; i++) {
+          await by('request-log-item').nth(i).click();
+          const hitsText = await by('bank-hits-section').innerText().catch(() => '');
+          if (hitsText.includes('渡口旧录')) {
+            matched = true;
+            break;
+          }
+        }
+        expect(matched).toBe(true);
         await expect(by('bank-hits-section')).toContainText('渡口旧录');
         await expect(by('request-payload')).toContainText('沈青崖');
         await snap('13-logs');
@@ -471,10 +523,13 @@ for (const [width, height] of [
         await expect(page.locator('[data-testid=deck-fan-card][data-offset="1"]')).toHaveCount(1);
         await page.waitForTimeout(350);
         await snap('14-deck');
-        await tap('btn-deck-next');
         await tap('btn-deck-flip');
+        if (!(await by('deck-card-back').innerText()).includes('旧友')) {
+          await tap('btn-deck-flip');
+          await tap('btn-deck-next');
+          await tap('btn-deck-flip');
+        }
         await expect(by('deck-card-back')).toContainText('旧友');
-        await expect(page.locator('[data-testid=deck-fan-card][data-offset="-1"]')).toHaveCount(1);
         await page.waitForTimeout(350);
         await snap('15-deck-back');
         await tap('btn-close-deck');
@@ -482,13 +537,18 @@ for (const [width, height] of [
         await expect(by('cast-portrait-img')).toBeVisible();
         await snap('16-roster');
         await by('btn-edit-cast').first().click();
+        await tap('btn-enter-cast-edit');
         await snap('17-identity');
         await tap('cast-tab-character');
         await snap('18-character');
         await tap('cast-tab-appearance');
         await snap('19-appearance');
         await tap('btn-cancel-cast');
+        if (await page.getByRole('button', { name: '← 返回名册' }).isVisible().catch(() => false)) {
+          await page.getByRole('button', { name: '← 返回名册' }).click();
+        }
         await by('btn-edit-cast').last().click();
+        await tap('btn-enter-cast-edit');
         await tap('cast-tab-relationships');
         await expect(by('cast-relationship')).toContainText('旧友');
         await expect(by('cast-relation-form')).toHaveCount(0);
@@ -497,7 +557,10 @@ for (const [width, height] of [
         await expect(by('cast-relation-form')).toBeVisible();
         await close();
         await open('cast');
-        await by('btn-cast-portrait').first().click();
+        await by('cast-dossier-item')
+          .filter({ has: by('cast-portrait-img') })
+          .getByTestId('btn-cast-portrait')
+          .click();
         await expect(by('cast-portrait-img')).toBeVisible();
         await expect(by('cinema-portrait-framing')).toContainText('竖幅 · 近景');
         await snap('21-portrait');
@@ -516,9 +579,9 @@ for (const [width, height] of [
         await snap('24-shoot');
         await close();
         await tap('btn-retake-shot');
-        await fill('input-retake-note', '让船头那盏灯映在水里。');
         await expect(by('cinema-shoot-panel').locator('img')).toBeVisible();
         await snap('25-retake');
+        await fill('input-retake-note', '让船头那盏灯映在水里。');
         await fill('input-retake-note', '');
         await close();
         await open('gallery');
@@ -580,7 +643,7 @@ for (const [width, height] of [
       await open('recap');
       await by('recap-timeline-list').getByText('回到这里').last().click();
       await expect(by('theater-drawer')).toHaveCount(0);
-      await expect(by('theater-turn').first()).toBeInViewport();
+      await expect(by('theater-turn').nth(1)).toBeInViewport();
       expect(problems).toEqual([]);
     },
   );

@@ -10,6 +10,12 @@ import {
   readPrefix,
   readTxtChapterPrefix,
 } from '@core/theater/canonDistiller.js';
+import {
+  extractWorldSnippetsFromText,
+  inferWorldGenre,
+  sampleChapterTitles,
+  type WorldDeconstructionContext,
+} from '@core/theater/worldDeconstruction.js';
 import type { FoliateBook } from 'foliate-js/view.js';
 
 export { canonScopeLabel } from '@core/theater/canonDistiller.js';
@@ -159,19 +165,79 @@ export async function shelfOpening(book: BookRecord, bookStore: BookStore): Prom
 }
 
 export async function readEpubCanonChunks(bytes: Uint8Array, handoff: CanonHandoff, current: () => boolean) {
+  const res = await readWholeBookEpubCanonChunks(bytes, handoff, current, false);
+  return res.chunks;
+}
+
+/**
+ * Extracts EPUB chunks with explicit `isUnread` watermarking:
+ * - Sections `0..chapterIndex` (respecting mid-chapter `readAnchor`) get `isUnread: false`.
+ * - When `includeUnread` is true (`guarded` / `unrestricted`), subsequent sections get `isUnread: true`.
+ */
+export async function readWholeBookEpubCanonChunks(
+  bytes: Uint8Array,
+  handoff: CanonHandoff,
+  current: () => boolean,
+  includeUnread: boolean,
+): Promise<{ chunks: CanonPassageChunk[]; chapterTitles: string[] }> {
   return withEpub(bytes, async (count, read) => {
     const chunks: CanonPassageChunk[] = [];
-    const {chapterIndex, readAnchor, openingAnchor} = handoff;
-    if (!Number.isInteger(chapterIndex) || chapterIndex < 0 || chapterIndex >= count) return chunks;
-    for (let i = 0; i <= chapterIndex; i++) {
-      if (!current()) return [];
-      const anchor = i === chapterIndex ? readAnchor ?? openingAnchor : undefined;
-      if (i === chapterIndex && (anchor?.format !== 'epub' || anchor.chapterIndex !== i)) break;
-      const text = await read(i, anchor?.format === 'epub' ? anchor : undefined);
-      for (const chunk of chunkCanonText(text, i, i === chapterIndex ? handoff.chapterTitle : '第 ' + (i+1) + ' 节'))
-        chunks.push(chunk);
+    const chapterTitles: string[] = [];
+    const { chapterIndex, readAnchor, openingAnchor } = handoff;
+    if (!Number.isInteger(chapterIndex) || chapterIndex < 0 || chapterIndex >= count) {
+      return { chunks, chapterTitles };
     }
-    return chunks;
+    const maxIndex = includeUnread ? count - 1 : chapterIndex;
+    let order = 0;
+    for (let i = 0; i <= maxIndex; i += 1) {
+      if (!current()) return { chunks: [], chapterTitles: [] };
+      const isUnreadSection = i > chapterIndex;
+      const anchor = i === chapterIndex ? readAnchor ?? openingAnchor : undefined;
+      if (i === chapterIndex && (anchor?.format !== 'epub' || anchor.chapterIndex !== i)) {
+        const fullText = await read(i, undefined).catch(() => '');
+        const title = handoff.chapterTitle || `第 ${i + 1} 节`;
+        chapterTitles.push(title);
+        for (const chunk of chunkCanonText(fullText, i, title)) {
+          chunks.push({ ...chunk, id: `${chunk.id}_u`, isUnread: true, chunkOrder: order++ });
+        }
+        continue;
+      }
+      const text = await read(i, anchor?.format === 'epub' ? anchor : undefined).catch(() => '');
+      const inferredTitle =
+        i === chapterIndex
+          ? handoff.chapterTitle
+          : text
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .find((l) => l.length > 0)
+              ?.slice(0, 32) || `第 ${i + 1} 节`;
+      chapterTitles.push(inferredTitle);
+      for (const chunk of chunkCanonText(text, i, inferredTitle)) {
+        chunks.push({
+          ...chunk,
+          id: isUnreadSection ? `${chunk.id}_u` : chunk.id,
+          isUnread: isUnreadSection,
+          chunkOrder: order++,
+        });
+      }
+      // If we are on the active chapter with a mid-chapter anchor and includeUnread is true,
+      // also capture the unread tail of the active chapter as `isUnread: true`.
+      if (includeUnread && i === chapterIndex && anchor?.format === 'epub') {
+        const fullText = await read(i, undefined).catch(() => '');
+        const trimmedPrefix = text.trim();
+        const trimmedFull = fullText.trim();
+        if (trimmedPrefix && trimmedFull.length > trimmedPrefix.length) {
+          const pos = trimmedFull.indexOf(trimmedPrefix);
+          const tail = pos >= 0 ? trimmedFull.slice(pos + trimmedPrefix.length).trim() : '';
+          if (tail) {
+            for (const chunk of chunkCanonText(tail, i, inferredTitle)) {
+              chunks.push({ ...chunk, id: `${chunk.id}_u`, isUnread: true, chunkOrder: order++ });
+            }
+          }
+        }
+      }
+    }
+    return { chunks, chapterTitles };
   });
 }
 
@@ -205,4 +271,149 @@ export async function readCanon(
     throw new Error('原书或阅读进度已改变，请重新提炼。');
   }
   return result;
+}
+
+/**
+ * Extracts a read-only three-layer deconstruction context (sampled chapter titles,
+ * opening prose, and world-setting snippets) without mutating reading progress.
+ */
+export async function readBookDeconstructionContext(
+  book: BookRecord,
+  bookStore: BookStore,
+): Promise<WorldDeconstructionContext> {
+  const bytes = await bookStore.readBookBytes(book);
+  if (!bytes?.length) {
+    return {
+      bookTitle: book.title,
+      chapterTitles: [book.progress.chapterTitle || '第一章'],
+      openingProse: '',
+      worldSnippets: [],
+      worldGenre: inferWorldGenre(book.title),
+    };
+  }
+
+  if (book.format === 'txt') {
+    const parsed = parseCanonTxt(bytes, book.encoding);
+    const allTitles = parsed.chapters.map((c) => c.title).filter(Boolean);
+    const chapterTitles = sampleChapterTitles(allTitles, 28, 12);
+    const openingProse = parsed.text.slice(0, 6000).trim();
+    const snippetSource = parsed.text.slice(0, 96000);
+    const worldSnippets = extractWorldSnippetsFromText(snippetSource, 18);
+    const worldGenre = inferWorldGenre(book.title, openingProse, chapterTitles);
+    return {
+      bookTitle: book.title,
+      chapterTitles,
+      openingProse,
+      worldSnippets,
+      worldGenre,
+    };
+  }
+
+  return withEpub(bytes, async (count, readSection) => {
+    const chapterTitles: string[] = [];
+    let collected = '';
+    const snippetBuf: string[] = [];
+    const maxSections = Math.min(count, 8);
+    for (let i = 0; i < maxSections; i++) {
+      const text = await readSection(i).catch(() => '');
+      if (!text.trim()) continue;
+      const firstLine = text.split(/\r?\n/).find((l) => l.trim())?.trim() ?? `第 ${i + 1} 节`;
+      chapterTitles.push(firstLine.slice(0, 40));
+      if (collected.length < 6000) {
+        collected += (collected ? '\n' : '') + text.slice(0, 6000 - collected.length);
+      }
+      snippetBuf.push(text.slice(0, 8000));
+    }
+    const sampledTitles = sampleChapterTitles(
+      chapterTitles.length > 0 ? chapterTitles : [book.progress.chapterTitle || '开篇'],
+      28,
+      12,
+    );
+    const worldSnippets = extractWorldSnippetsFromText(snippetBuf.join('\n'), 18);
+    const worldGenre = inferWorldGenre(book.title, collected, sampledTitles);
+    return {
+      bookTitle: book.title,
+      chapterTitles: sampledTitles,
+      openingProse: collected.trim(),
+      worldSnippets,
+      worldGenre,
+    };
+  });
+}
+
+export interface BookChapterOption {
+  index: number;
+  title: string;
+}
+
+/**
+ * Lists chapters for a local TXT or EPUB book without mutating reading progress.
+ */
+export async function listBookChapters(
+  book: BookRecord,
+  bookStore: BookStore,
+): Promise<BookChapterOption[]> {
+  const bytes = await bookStore.readBookBytes(book);
+  if (!bytes?.length) {
+    return [{ index: 0, title: book.progress.chapterTitle || '第一章' }];
+  }
+  if (book.format === 'txt') {
+    const parsed = parseCanonTxt(bytes, book.encoding);
+    return parsed.chapters.map((ch, idx) => ({
+      index: idx,
+      title: ch.title || `第 ${idx + 1} 章`,
+    }));
+  }
+  return withEpub(bytes, async (count, readSection) => {
+    const out: BookChapterOption[] = [];
+    const cap = Math.min(count, 200);
+    for (let i = 0; i < cap; i++) {
+      const text = await readSection(i).catch(() => '');
+      const firstLine = text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l.length > 0);
+      out.push({
+        index: i,
+        title: firstLine ? firstLine.slice(0, 36) : `第 ${i + 1} 节`,
+      });
+    }
+    return out.length > 0 ? out : [{ index: 0, title: book.progress.chapterTitle || '开篇' }];
+  });
+}
+
+/**
+ * Extracts a spoiler-safe opening excerpt at any chosen chapter index without touching `book.progress`.
+ */
+export async function readBookChapterExcerpt(
+  book: BookRecord,
+  bookStore: BookStore,
+  chapterIndex: number,
+): Promise<{ chapterTitle: string; excerpt: string }> {
+  const bytes = await bookStore.readBookBytes(book);
+  if (!bytes?.length) {
+    return {
+      chapterTitle: book.progress.chapterTitle || '第一章',
+      excerpt: '',
+    };
+  }
+  if (book.format === 'txt') {
+    const parsed = parseCanonTxt(bytes, book.encoding);
+    const idx = Math.max(0, Math.min(parsed.chapters.length - 1, Math.floor(chapterIndex)));
+    const ch = parsed.chapters[idx];
+    const body = ch ? parsed.text.slice(ch.startOffset, ch.endOffset).trim() : parsed.text.slice(0, 2400).trim();
+    return {
+      chapterTitle: ch?.title || `第 ${idx + 1} 章`,
+      excerpt: body.slice(0, 2800),
+    };
+  }
+  return withEpub(bytes, async (count, readSection) => {
+    const idx = Math.max(0, Math.min(Math.max(0, count - 1), Math.floor(chapterIndex)));
+    const text = (await readSection(idx).catch(() => '')).trim();
+    const firstLine = text.split(/\r?\n/).find((l) => l.trim())?.trim();
+    return {
+      chapterTitle: firstLine ? firstLine.slice(0, 36) : `第 ${idx + 1} 节`,
+      excerpt: text.slice(0, 2800),
+    };
+  });
 }

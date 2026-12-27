@@ -1,4 +1,8 @@
 import { useDeferredValue, useMemo, useState } from 'react';
+import {
+  DEFAULT_TAVERN_COMPAT_PREFERENCES,
+  resolveGlobalPresetId,
+} from '@core/theater/appPreferences.js';
 import type { TavernPreset } from '@core/tavern/preset.js';
 import type {
   TavernWorldBook,
@@ -47,10 +51,12 @@ export function Rehearsal({
   sample: string;
   setSample: (value: string) => void;
 }) {
-  const { cards, presets, worldBooks, regexScripts, globalVars, sessions, activeSessionId } =
-    useWorkshop();
-  const current = sessions.find((s) => s.id === activeSessionId);
-  const [presetId, choosePreset] = useState(current?.presetId ?? presets[0]?.id);
+  const { cards, presets, worldBooks, regexScripts, globalVars, tavernCompat } = useWorkshop();
+  const globalPresetId = resolveGlobalPresetId(
+    tavernCompat ?? DEFAULT_TAVERN_COMPAT_PREFERENCES,
+    presets,
+  );
+  const [presetId, choosePreset] = useState(globalPresetId);
   const [cardId, chooseCard] = useState('');
   const [view, show] = useState<'lore' | 'messages'>(preset ? 'messages' : 'lore');
   const [kind, setKind] = useState('normal');
@@ -204,6 +210,21 @@ export function Rehearsal({
           </>
         ) : (
           <>
+            {result.spresetApplied &&
+              (result.spresetApplied.present ||
+                result.spresetApplied.postProcessing ||
+                result.spresetApplied.presetRegexCount > 0) && (
+                <div className="wk-tags wk-preset-chips" data-testid="rehearsal-spreset-meta">
+                  {result.spresetApplied.macroNest && <span>MacroNest</span>}
+                  {result.spresetApplied.chatSquash && <span>ChatSquash</span>}
+                  {result.spresetApplied.postProcessing && (
+                    <span>后处理 · {result.spresetApplied.postProcessing}</span>
+                  )}
+                  {result.spresetApplied.presetRegexCount > 0 && (
+                    <span>预设正则 · {result.spresetApplied.presetRegexCount}</span>
+                  )}
+                </div>
+              )}
             <div className="wk-results" data-testid="scan-messages">
               {result.messages.map((message, i) => (
                 <article key={i} data-testid="scan-message">

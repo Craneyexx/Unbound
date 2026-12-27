@@ -1,5 +1,10 @@
 import { useDeferredValue, useMemo, useState, type ReactNode } from 'react';
+import {
+  DEFAULT_TAVERN_COMPAT_PREFERENCES,
+  resolveGlobalPresetId,
+} from '@core/theater/appPreferences.js';
 import { expandTavernMacros } from '@core/tavern/macros.js';
+import { getPresetEmbeddedRegexScripts } from '@core/tavern/preset.js';
 import {
   traceRegexPipeline,
   type RegexTraceStep,
@@ -36,14 +41,21 @@ function Differences({ step, side }: { step: RegexTraceStep; side: 'before' | 'a
   return <pre data-testid={'regex-' + side}>{parts}</pre>;
 }
 
-function Step({ step, embedded }: { step: RegexTraceStep; embedded: boolean }) {
+function Step({
+  step,
+  origin,
+}: {
+  step: RegexTraceStep;
+  origin: 'global' | 'preset' | 'card';
+}) {
   return (
     <details className="wk-rx-step" open={step.status === 'matched'} data-testid="trace-step">
       <summary>
         <span className={'wk-rx-' + step.status}>
           [{names[step.status]}] {step.scriptName}
         </span>
-        {embedded && <small> · 卡内</small>}
+        {origin === 'preset' && <small> · 预设内嵌</small>}
+        {origin === 'card' && <small> · 卡内</small>}
         {step.changes.length > 0 && <small> · {step.changes.length} 处</small>}
         {step.reason && <span className="wk-note"> · {step.reason}</span>}
       </summary>
@@ -58,7 +70,8 @@ function Step({ step, embedded }: { step: RegexTraceStep; embedded: boolean }) {
 }
 
 export function RegexTrace() {
-  const { busy, regexScripts, globalVars, cards, sessions, activeSessionId } = useWorkshop();
+  const { busy, regexScripts, presets, tavernCompat, globalVars, cards, sessions, activeSessionId } =
+    useWorkshop();
   const [sample, setSample] = useState('');
   const text = useDeferredValue(sample);
   const [placement, setPlacement] = useState<RegexPlacement>(2);
@@ -66,8 +79,18 @@ export function RegexTrace() {
   const [depth, setDepth] = useState('0');
   const [attempt, again] = useState(0);
   const [includeCard, setIncludeCard] = useState(true);
+  const [includePreset, setIncludePreset] = useState(true);
   const session = sessions.find((s) => s.id === activeSessionId);
   const card = cards.find((c) => c.id === session?.characterCardId);
+  const globalPresetId = resolveGlobalPresetId(
+    tavernCompat ?? DEFAULT_TAVERN_COMPAT_PREFERENCES,
+    presets,
+  );
+  const activePreset = presets.find((p) => p.id === globalPresetId);
+  const presetRules = useMemo(
+    () => getPresetEmbeddedRegexScripts(activePreset),
+    [activePreset],
+  );
   const result = useMemo(() => {
     if (!text || busy || !isNumber(depth, true, 0)) return null;
     const context = {
@@ -79,8 +102,11 @@ export function RegexTrace() {
       localVars: { ...session?.localVars },
       globalVars: { ...globalVars },
     };
-    const rules =
-      includeCard && card ? [...regexScripts, ...card.embeddedRegexScripts] : regexScripts;
+    const rules = [
+      ...regexScripts,
+      ...(includePreset ? presetRules : []),
+      ...(includeCard && card ? card.embeddedRegexScripts : []),
+    ];
     return traceRegexPipeline(text, rules, {
       placement,
       mode,
@@ -90,6 +116,8 @@ export function RegexTrace() {
   }, [
     text,
     regexScripts,
+    presetRules,
+    includePreset,
     busy,
     placement,
     mode,
@@ -155,6 +183,16 @@ export function RegexTrace() {
             data-testid="input-regex-test-sample"
             onChange={(e) => setSample(e.target.value)}
           />
+          {presetRules.length > 0 && activePreset && (
+            <Switch
+              label={
+                '带入全局预设「' + activePreset.name + '」的 ' + presetRules.length + ' 条内嵌正则'
+              }
+              id="trace-preset-embedded"
+              checked={includePreset}
+              onChange={setIncludePreset}
+            />
+          )}
           {!!card?.embeddedRegexScripts.length && (
             <Switch
               label={
@@ -184,13 +222,16 @@ export function RegexTrace() {
               {result.finalOutput || <i>空文本</i>}
             </p>
             <div className="wk-rx-steps">
-              {result.steps.map((step, i) => (
-                <Step
-                  key={i + '-' + step.scriptId}
-                  step={step}
-                  embedded={i >= regexScripts.length}
-                />
-              ))}
+              {result.steps.map((step, i) => {
+                const presetCount = includePreset ? presetRules.length : 0;
+                const origin: 'global' | 'preset' | 'card' =
+                  i < regexScripts.length
+                    ? 'global'
+                    : i < regexScripts.length + presetCount
+                      ? 'preset'
+                      : 'card';
+                return <Step key={i + '-' + step.scriptId} step={step} origin={origin} />;
+              })}
             </div>
           </div>
         )}

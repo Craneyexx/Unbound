@@ -1,11 +1,19 @@
 import { useMemo, useState } from 'react';
 import { tactile } from '@ui/feedback/tactileFeedback.js';
+import {
+  DEFAULT_TAVERN_COMPAT_PREFERENCES,
+  resolveGlobalPresetId,
+} from '@core/theater/appPreferences.js';
 import { usesChatHistory } from '@core/tavern/promptLayout.js';
 import {
   DEFAULT_UNBOUND_PRESET,
   addPresetPrompt,
   createTavernPreset,
   deletePresetPrompt,
+  getPresetEmbeddedHelperScripts,
+  getPresetEmbeddedRegexScripts,
+  getPresetScheduledTasks,
+  getPresetSPresetConfig,
   listPresetOrderGroups,
   movePresetPromptOrder,
   parseTavernPresetJson,
@@ -300,7 +308,8 @@ function PromptEditor({
 }
 
 function PresetDesk({ preset, close }: { preset: TavernPreset; close: () => void }) {
-  const { busy, write, workspace, sessions } = useWorkshop();
+  const { busy, write, workspace, presets, tavernCompat, onUpdateTavernCompat, report } =
+    useWorkshop();
   const [tab, show] = useState<'order' | 'preview'>('order');
   const [editor, edit] = useState<TavernPresetPrompt | 'new'>();
   const [params, openParams] = useState(false);
@@ -308,6 +317,10 @@ function PresetDesk({ preset, close }: { preset: TavernPreset; close: () => void
   const [filter, search] = useState('');
   const [sample, setSample] = useState('');
   const groups = listPresetOrderGroups(preset);
+  const spresetMeta = useMemo(() => getPresetSPresetConfig(preset), [preset]);
+  const embeddedRegex = useMemo(() => getPresetEmbeddedRegexScripts(preset), [preset]);
+  const embeddedHelpers = useMemo(() => getPresetEmbeddedHelperScripts(preset), [preset]);
+  const embeddedTasks = useMemo(() => getPresetScheduledTasks(preset), [preset]);
   const catalog = useMemo(
     () => new Map(preset.prompts.map((p) => [p.identifier, p])),
     [preset.prompts],
@@ -316,7 +329,11 @@ function PresetDesk({ preset, close }: { preset: TavernPreset; close: () => void
   const unused = preset.prompts.filter((p) => !ordered.has(p.identifier));
   const save: Commit = (next) =>
     write('preset', () => workspace.savePreset({ ...next, updatedAt: Date.now() }));
-  const attached = sessions.filter((s) => s.presetId === preset.id).length;
+  const globalPresetId = resolveGlobalPresetId(
+    tavernCompat ?? DEFAULT_TAVERN_COMPAT_PREFERENCES,
+    presets,
+  );
+  const isGlobalActive = preset.id === globalPresetId;
   const rows = preset.order
     .map((row, index) => ({ row, index, p: catalog.get(row.identifier) }))
     .filter(({ row, p }) => matches(filter, row.identifier, p?.name, p?.content));
@@ -332,15 +349,40 @@ function PresetDesk({ preset, close }: { preset: TavernPreset; close: () => void
             <DeleteAction
               name={preset.name}
               detail={
-                attached
-                  ? '该预设仍被 ' + attached + ' 个存档使用，删除后需重新指定。已有正文保留。'
+                isGlobalActive
+                  ? '该预设当前正作为全局预设生效，删除后将自动切回默认预设。已有正文保留。'
                   : undefined
               }
               remove={async () => {
+                if (isGlobalActive && onUpdateTavernCompat) {
+                  await onUpdateTavernCompat({ activePresetId: null }).catch(() => {});
+                }
                 if (await write('preset', () => workspace.deletePreset(preset.id), '已移除预设'))
                   close();
               }}
             />
+          )}
+          {isGlobalActive ? (
+            <span className="wk-label is-global" data-testid="desk-global-active-badge">
+              全局启用中
+            </span>
+          ) : (
+            onUpdateTavernCompat && (
+              <button
+                type="button"
+                className="ub-btn"
+                data-testid="btn-desk-set-global-preset"
+                disabled={busy}
+                onClick={() => {
+                  void onUpdateTavernCompat({ activePresetId: preset.id }).then(() => {
+                    tactile.confirm();
+                    report(`已将「${preset.name}」设为全局对话预设`);
+                  });
+                }}
+              >
+                设为全局预设
+              </button>
+            )
           )}
           <ExportAction
             id="preset"
@@ -414,6 +456,19 @@ function PresetDesk({ preset, close }: { preset: TavernPreset; close: () => void
             <p className="wk-alert">
               历史槽位未启用。续写不会自动带入本轮输入、历史对话或按深度插入的条目。
             </p>
+          )}
+          {(spresetMeta.present ||
+            embeddedRegex.length > 0 ||
+            embeddedHelpers.length > 0 ||
+            embeddedTasks.length > 0) && (
+            <div className="wk-tags wk-preset-chips" data-testid="preset-embedded-summary">
+              {spresetMeta.present && (
+                <span>SPreset · {spresetMeta.enabledFeatureKeys.length} 项</span>
+              )}
+              {embeddedRegex.length > 0 && <span>内嵌正则 · {embeddedRegex.length}</span>}
+              {embeddedHelpers.length > 0 && <span>助手脚本 · {embeddedHelpers.length}</span>}
+              {embeddedTasks.length > 0 && <span>定时任务 · {embeddedTasks.length}</span>}
+            </div>
           )}
           {groups.length > 1 && (
             <p className="wk-note">每组单独保存开关与顺序，提示词正文在各组共享。</p>
@@ -614,10 +669,24 @@ function PresetDesk({ preset, close }: { preset: TavernPreset; close: () => void
 }
 
 export function PresetStudio() {
-  const { workspace, write, query, setQuery, presets, sessions } = useWorkshop();
+  const {
+    workspace,
+    write,
+    query,
+    setQuery,
+    presets,
+    tavernCompat,
+    onUpdateTavernCompat,
+    busy,
+    report,
+  } = useWorkshop();
   const [id, view] = useState<string>();
   const [creating, create] = useState(false);
   const current = presets.find((p) => p.id === id);
+  const globalPresetId = resolveGlobalPresetId(
+    tavernCompat ?? DEFAULT_TAVERN_COMPAT_PREFERENCES,
+    presets,
+  );
   const list = presets.filter(
     (p) =>
       matches(query, p.name) ||
@@ -653,9 +722,18 @@ export function PresetStudio() {
         <div className="wk-list">
           {list.map((preset) => {
             const main = preset.prompts.find((p) => p.identifier === 'main');
-            const n = sessions.filter((s) => s.presetId === preset.id).length;
+            const isGlobalActive = preset.id === globalPresetId;
+            const sp = getPresetSPresetConfig(preset);
+            const rxCount = getPresetEmbeddedRegexScripts(preset).length;
+            const helperCount = getPresetEmbeddedHelperScripts(preset).length;
+            const taskCount = getPresetScheduledTasks(preset).length;
             return (
-              <article className="wk-preset" key={preset.id} data-testid="tavern-preset-item">
+              <article
+                className={'wk-preset' + (isGlobalActive ? ' is-global-active' : '')}
+                key={preset.id}
+                data-testid="tavern-preset-item"
+                data-global-active={isGlobalActive ? 'true' : 'false'}
+              >
                 <button
                   className="wk-item-text"
                   data-testid={'btn-expand-preset-' + preset.id}
@@ -664,15 +742,29 @@ export function PresetStudio() {
                   <div className="wk-row">
                     <h3>{preset.name}</h3>
                     {preset.source === 'builtin' && <span className="wk-label">内置</span>}
+                    {isGlobalActive && (
+                      <span
+                        className="wk-label is-global"
+                        data-testid="preset-global-active-badge"
+                      >
+                        全局启用中
+                      </span>
+                    )}
                   </div>
                   <p className="wk-lines">{main?.content || '尚未填写主系统提示'}</p>
                   <span className="wk-note">
                     启用 {preset.order.filter((p) => p.enabled).length} / {preset.order.length} 项 ·{' '}
-                    {n ? n + ' 个存档使用' : '可在剧场「互动与预设」选用'}
+                    {isGlobalActive
+                      ? '当前全局生效 · 所有剧场共用'
+                      : '点「设为全局」立即对所有剧场生效'}
                   </span>
                   {(preset.sampling.temperature !== undefined ||
                     preset.sampling.top_p !== undefined ||
-                    preset.sampling.max_tokens !== undefined) && (
+                    preset.sampling.max_tokens !== undefined ||
+                    sp.present ||
+                    rxCount > 0 ||
+                    helperCount > 0 ||
+                    taskCount > 0) && (
                     <div className="wk-tags wk-preset-chips">
                       {preset.sampling.temperature !== undefined && (
                         <span>T {preset.sampling.temperature}</span>
@@ -683,10 +775,30 @@ export function PresetStudio() {
                       {preset.sampling.max_tokens !== undefined && (
                         <span>Max {preset.sampling.max_tokens}</span>
                       )}
+                      {sp.present && <span>SPreset</span>}
+                      {rxCount > 0 && <span>正则 {rxCount}</span>}
+                      {helperCount > 0 && <span>脚本 {helperCount}</span>}
+                      {taskCount > 0 && <span>任务 {taskCount}</span>}
                     </div>
                   )}
                 </button>
                 <div className="wk-buttons">
+                  {!isGlobalActive && onUpdateTavernCompat && (
+                    <button
+                      type="button"
+                      className="ub-mini-btn wk-global-btn"
+                      data-testid={'btn-set-global-preset-' + preset.id}
+                      disabled={busy}
+                      onClick={() => {
+                        void onUpdateTavernCompat({ activePresetId: preset.id }).then(() => {
+                          tactile.confirm();
+                          report(`已将「${preset.name}」设为全局对话预设`);
+                        });
+                      }}
+                    >
+                      设为全局
+                    </button>
+                  )}
                   <ExportAction
                     name={preset.name}
                     id="preset"

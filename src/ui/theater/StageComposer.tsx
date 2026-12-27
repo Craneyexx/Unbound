@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { getPresentCastMembers, pickNextGroupSpeakerId } from '@core/theater/groupTheater.js';
 import { decideDraftChoiceEdit } from '@core/theater/draftChoiceEdit.js';
 import type { TheaterSession } from '@core/theater/sessionStore.js';
 import type { QuickReplySet } from '@core/tavern/quickReply.js';
+import type { TavernActiveButton } from '@core/tavern/tavernHostRuntime.js';
 import { tactile } from '@ui/feedback/tactileFeedback.js';
 import { Icon } from './StageUI.js';
 
@@ -68,6 +69,11 @@ export function StageComposer({
   ai,
   onAi,
   onLocal,
+  onOpenTemplates,
+  onOpenGroupRound,
+  scriptButtons = [],
+  onTriggerScriptButton,
+  activitySlot,
 }: {
   onReturn?: () => void;
   activeSession: TheaterSession | null;
@@ -92,6 +98,11 @@ export function StageComposer({
   ai: boolean;
   onAi: () => void;
   onLocal: () => void;
+  onOpenTemplates?: () => void;
+  onOpenGroupRound?: () => void;
+  scriptButtons?: TavernActiveButton[];
+  onTriggerScriptButton?: (btn: TavernActiveButton) => void;
+  activitySlot?: ReactNode;
 }) {
   useStageViewport();
   const presentCastMembers = getPresentCastMembers(activeSession?.castDossiers);
@@ -203,6 +214,7 @@ export function StageComposer({
           )}
           {activeSession &&
             !streaming &&
+            activeSession.groupChatMode === true &&
             activeSession.enableCast !== false &&
             !activeSession.pureTavernMode &&
             presentCastMembers.length > 0 && (
@@ -271,9 +283,50 @@ export function StageComposer({
                   <Icon name="refresh" size={15} />
                   <span>轮换</span>
                 </button>
+                {onOpenGroupRound && presentCastMembers.length >= 2 && (
+                  <button
+                    type="button"
+                    className="ub-speaker-chip st-cycle"
+                    data-testid="btn-open-group-round"
+                    aria-label="安排群聊轮次"
+                    title="安排多角色群聊轮次"
+                    onClick={() => {
+                      tactile.tap();
+                      onOpenGroupRound();
+                    }}
+                  >
+                    <Icon name="groupRound" size={15} />
+                    <span>排轮次</span>
+                  </button>
+                )}
               </div>
             )}
+          {activitySlot}
         </div>
+        {scriptButtons.length > 0 && (
+          <div
+            className="st-script-btn-strip"
+            data-testid="stage-script-btn-strip"
+            role="toolbar"
+            aria-label="插件与预设脚本按钮"
+          >
+            {scriptButtons.map((btn) => (
+              <button
+                key={btn.id}
+                type="button"
+                className={`st-script-chip ${btn.source === 'preset-script' ? 'is-preset' : ''}`}
+                data-testid="stage-script-button"
+                data-button-name={btn.name}
+                onClick={() => {
+                  tactile.tap();
+                  onTriggerScriptButton?.(btn);
+                }}
+              >
+                {btn.name}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="st-options">
           {pendingAppendChoice && (
             <div className="ub-append-banner" data-testid="draft-append-banner">
@@ -313,6 +366,20 @@ export function StageComposer({
                   <Icon name="spark" size={14} />
                   {ai ? '重新拟写' : 'AI 情境建议'}
                 </button>
+                {onOpenTemplates && (
+                  <button
+                    type="button"
+                    className="st-text"
+                    data-testid="btn-open-action-templates"
+                    onClick={() => {
+                      tactile.tap();
+                      onOpenTemplates();
+                    }}
+                  >
+                    <Icon name="templates" size={14} />
+                    快捷模板
+                  </button>
+                )}
                 {(arrows.left || arrows.right) && (
                   <div className="st-suggest-nav">
                     <button

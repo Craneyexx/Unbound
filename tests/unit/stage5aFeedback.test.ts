@@ -12,6 +12,7 @@ describe('Stage 5A feedback preferences & acoustic impact mapping', () => {
       hapticsEnabled: true,
       soundEnabled: false,
       reducedMotion: true,
+      sanctuary3dMode: 'full',
     });
     expect(normalizeFeedbackPreferences({ hapticsEnabled: 'yes', soundEnabled: 1 })).toEqual(
       DEFAULT_FEEDBACK_PREFERENCES,

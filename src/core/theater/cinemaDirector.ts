@@ -23,13 +23,119 @@ import {
   type CastDossier,
 } from './castDossier.js';
 import { assistanceText } from './assistanceText.js';
+import {
+  composeStyledImagePrompt,
+  stripKnownStyleTokens,
+  type ImagePromptLanguage,
+  type ImageStylePreset,
+} from './imageStylePresets.js';
 import type { TheaterSession } from './sessionStore.js';
+import {
+  applyLayeredVisualConsistency,
+  applyWorldVisualAnchor,
+  inferWorldVisualGenre,
+  type CharacterVisualSheet,
+  type WorldVisualGenre,
+  type WorldVisualProfile,
+} from './visualConsistency.js';
 
 export type CinemaScope = 'fragment' | 'scene' | 'throughMoment' | 'highlight';
 export type CinemaFraming = 'wide' | 'medium' | 'close' | 'detail';
+export type CinemaRetakeAction =
+  | 'recompose'
+  | 'style'
+  | 'correctIdentity'
+  | 'moment'
+  | 'firstPerson'
+  | 'custom';
+
+export const CINEMA_RETAKE_ACTION_META: Record<
+  CinemaRetakeAction,
+  { label: string; hint: string; directive: string }
+> = {
+  recompose: {
+    label: '换个机位构图',
+    hint: '保持同一剧情瞬间与人物，调整镜头角度、景深与空间层次。',
+    directive: '保留原镜头人物与剧情瞬间，重新设计更具电影张力的构图角度与纵深光影。',
+  },
+  style: {
+    label: '更换画风重拍',
+    hint: '只切换下方所选画风与渲染媒介，人物五官与剧情构图严格保留。',
+    directive: '保持人物辨识核与本镜头动作构图不变，严格按新指定的画风媒介重新渲染。',
+  },
+  correctIdentity: {
+    label: '修正人物长相（防换脸）',
+    hint: '强化人物分层辨识核锁定，按已确认五官/发色/瞳色重绘，纠正换脸。',
+    directive:
+      '严格以已锁定的角色辨识核（五官、发色、瞳色、标志特征）为最高优先级重绘人物面部，杜绝换脸或漂移；服饰与器物服从本幕剧情。',
+  },
+  moment: {
+    label: '改拍本幕另一段',
+    hint: '从同一幕正文中挑选另一段或另一句作为新的取景依据。',
+    directive: '改以新选定的本幕正文段落为取景核心，仍遵守人物辨识核与世界观视觉锚点。',
+  },
+  firstPerson: {
+    label: '切换主观第一人称',
+    hint: '以在场观察者的第一人称视线望向画面主体，增强临场代入感。',
+    directive:
+      '改用沉浸式第一人称主观视角（POV）构图，让画面主体自然望向或面对镜头方向，增强临场代入感。',
+  },
+  custom: {
+    label: '自由导演微调',
+    hint: '在原镜头基础上按下方导演补充说明定向调整光线、神态或细节。',
+    directive: '在不违背原文事实与已锁定人物辨识核的前提下，落实导演补充微调要求。',
+  },
+};
+
 export interface CinemaLocation {
   id: string;
   text: string;
+  name?: string;
+  atmosphere?: string;
+  pinned?: boolean;
+}
+
+export function formatCinemaLocationText(loc: CinemaLocation): string {
+  const parts: string[] = [];
+  if (loc.name?.trim()) parts.push(loc.name.trim());
+  if (loc.text?.trim()) parts.push(loc.text.trim());
+  if (loc.atmosphere?.trim()) parts.push(`光影氛围：${loc.atmosphere.trim()}`);
+  return parts.join('，');
+}
+
+/**
+ * Computes alive cast members who still lack an adopted portrait (present members first),
+ * excluding any cast IDs the player explicitly dismissed from the queue.
+ * Strictly read-only — never triggers paid image generation automatically.
+ */
+export function findUnportraitedCastQueue(
+  cast: readonly CastDossier[] | undefined,
+  shots: readonly CinemaShotRecord[],
+  dismissedIds?: readonly string[],
+): CastDossier[] {
+  if (!cast || cast.length === 0) return [];
+  const dismissed = new Set(dismissedIds ?? []);
+  const shotPortraitCastIds = new Set<string>();
+  for (const shot of shots) {
+    if (shot.origin === 'cast-portrait') {
+      for (const id of shot.targetCastIds ?? []) {
+        shotPortraitCastIds.add(id);
+      }
+    }
+  }
+  return cast
+    .filter((person) => {
+      if (person.lifeStatus === 'deceased') return false;
+      if (dismissed.has(person.id)) return false;
+      if (person.portraitFilePath) return false;
+      if (shotPortraitCastIds.has(person.id)) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const aPresent = a.presence === 'present' ? 0 : 1;
+      const bPresent = b.presence === 'present' ? 0 : 1;
+      return aPresent - bPresent;
+    });
 }
 
 export const CINEMA_FRAMING: Record<CinemaFraming, { label: string; direction: string }> = {
@@ -50,12 +156,20 @@ export interface CinemaDirectorConfig {
   enabled: boolean;
   scope: CinemaScope;
   stylePreference: string;
+  /** Stage 7C: Selected multi-style preset ID (`default` or any built-in/custom preset). */
+  stylePresetId?: string | null;
+  /** Stage 7C: Prompt language for style & visual anchor tokens (`zh` | `en`). */
+  promptLanguage?: ImagePromptLanguage;
+  /** Stage 7C: Optional world visual anchor override stored alongside director config. */
+  worldVisualProfile?: WorldVisualProfile;
   /** A bound route that went missing must never silently fall back to a different model. */
   imageProfileId: string | null;
   imageSize: '1024x1024' | '1024x1792' | '1792x1024';
   framing?: CinemaFraming;
   locations?: CinemaLocation[];
   selectedLocationId?: string | null;
+  /** Cast IDs dismissed by the user from the manual portrait prompt queue. */
+  dismissedPortraitQueueIds?: string[];
 }
 
 export interface CinemaComposition {
@@ -66,8 +180,12 @@ export interface CinemaComposition {
   sourceVersion?: string;
   location: string;
   stylePreference: string;
+  stylePresetId?: string;
   retakeOf?: string;
+  retakeAction?: CinemaRetakeAction;
   retakeNote?: string;
+  inlineTagIndex?: number;
+  inlineTagPrompt?: string;
 }
 
 export interface CinemaShotRecord {
@@ -87,6 +205,12 @@ export interface CinemaShotRecord {
   pixelSize?: { width: number; height: number };
   createdAt: number;
   composition?: CinemaComposition;
+  consistencySummary?: {
+    appliedNames: string[];
+    sceneAdaptedNames: string[];
+    worldLabel?: string | null;
+    stylePresetName?: string | null;
+  };
   previewPath?: string;
   previewMimeType?: string;
   imported?: boolean;
@@ -98,6 +222,9 @@ export interface BuiltDirectorBrief {
   sourceExcerpt: string;
   scope: CinemaScope;
   origin: 'scene-shot' | 'cast-portrait';
+  appliedVisualNames?: string[];
+  sceneAdaptedNames?: string[];
+  appliedWorldLabel?: string | null;
 }
 
 export const DEFAULT_CINEMA_CONFIG: CinemaDirectorConfig = {
@@ -163,19 +290,45 @@ export function resolveCinemaImageProfile(
     : profiles.some(p => p.purpose === 'image')
       ? profiles.find(p => p.purpose === 'image' && p.enabled)
       : profiles.find(p => p.enabled && (p.purpose ?? 'chat') === 'chat');
-  return route?.enabled && route.purpose !== 'embedding' && route.provider === 'openai' && route.model.trim() ? route : null;
+  return route?.enabled &&
+    route.purpose !== 'embedding' &&
+    route.purpose !== 'tts' &&
+    route.provider === 'openai' &&
+    route.model.trim()
+    ? route
+    : null;
 }
 
 export function withCinemaLocation(
   config: CinemaDirectorConfig,
   text: string,
+  extra?: { name?: string; atmosphere?: string; pinned?: boolean },
 ): CinemaDirectorConfig {
   const value = text.trim();
-  if (!value) return config;
+  const name = extra?.name?.trim() || undefined;
+  const atmosphere = extra?.atmosphere?.trim() || undefined;
+  if (!value && !name) return config;
   const locations = config.locations ?? [];
-  const known = locations.find((place) => place.text === value);
-  if (known) return { ...config, selectedLocationId: known.id };
-  const place = { id: `place_${Date.now()}_${Math.random().toString(36).slice(2)}`, text: value };
+  const known = locations.find(
+    (place) => place.text === value && (place.name || undefined) === name,
+  );
+  if (known) {
+    const updated = extra
+      ? locations.map((place) =>
+          place.id === known.id
+            ? { ...place, name: name ?? place.name, atmosphere: atmosphere ?? place.atmosphere, pinned: extra.pinned ?? place.pinned }
+            : place,
+        )
+      : locations;
+    return { ...config, locations: updated, selectedLocationId: known.id };
+  }
+  const place: CinemaLocation = {
+    id: `place_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+    text: value || name || '',
+    ...(name ? { name } : {}),
+    ...(atmosphere ? { atmosphere } : {}),
+    ...(extra?.pinned ? { pinned: true } : {}),
+  };
   return { ...config, locations: [...locations, place], selectedLocationId: place.id };
 }
 
@@ -333,6 +486,12 @@ export function buildZeroOocDirectorBrief(options: {
   scope: CinemaScope;
   cast: CastDossier[];
   stylePreference?: string;
+  stylePreset?: ImageStylePreset | null;
+  promptLanguage?: ImagePromptLanguage;
+  visualSheets?: readonly CharacterVisualSheet[];
+  worldProfile?: WorldVisualProfile | null;
+  worldGenre?: WorldVisualGenre;
+  inlineTagPrompt?: string;
   excerptIndex?: number;
   framing?: CinemaFraming;
   location?: string;
@@ -342,11 +501,13 @@ export function buildZeroOocDirectorBrief(options: {
   const origin: 'scene-shot' | 'cast-portrait' = options.portraitForCastId
     ? 'cast-portrait'
     : 'scene-shot';
+  const cleanInlinePrompt = options.inlineTagPrompt?.trim() ?? '';
   const sourceExcerpt =
     origin === 'cast-portrait'
       ? ''
-      : selectCinemaSourceExcerpt(options.prose, options.scope, options.excerptIndex);
+      : cleanInlinePrompt || selectCinemaSourceExcerpt(options.prose, options.scope, options.excerptIndex);
   const includedCast = resolveRelevantCast(options.cast, sourceExcerpt, options.portraitForCastId);
+  const lang: ImagePromptLanguage = options.promptLanguage ?? 'zh';
 
   const lines: string[] = [];
 
@@ -369,12 +530,20 @@ export function buildZeroOocDirectorBrief(options: {
       '只绘制这位人物的定妆肖像，忠实还原已揭晓的外貌和衣着。背景干净，无文字水印，不添加未设定的物件或饰品。',
     );
   } else {
-    lines.push('【电影导演分镜 · 严格忠实原文与零 OOC】');
+    lines.push(
+      cleanInlinePrompt
+        ? '【正文分镜指令直拍 · 严格防换脸与零 OOC】'
+        : '【电影导演分镜 · 严格忠实原文与零 OOC】',
+    );
     if (options.worldTitle) lines.push(`作品/世界背景：《${options.worldTitle}》`);
     if (sourceExcerpt) {
-      lines.push(`【本镜原文依据（只绘制已发生的可见画面，不自行加戏）】\n${sourceExcerpt}`);
+      lines.push(
+        cleanInlinePrompt
+          ? `【本镜分镜描述（来自正文 [img: ...] 标签）】\n${sourceExcerpt}`
+          : `【本镜原文依据（只绘制已发生的可见画面，不自行加戏）】\n${sourceExcerpt}`,
+      );
     }
-    if (includedCast.length > 0) {
+    if (includedCast.length > 0 && !(options.visualSheets && options.visualSheets.length > 0)) {
       const castLines = includedCast.map((c) => {
         const app = describeAppearanceCompact(c.appearance);
         const lock = describeAppearanceLock(c.appearance);
@@ -387,6 +556,33 @@ export function buildZeroOocDirectorBrief(options: {
     lines.push(
       '硬性导演守则：严格保持原文时代背景、服饰与人物外貌一致；不擅自把人物改为无关题材装束；画面不含文字气泡或水印。',
     );
+  }
+
+  let appliedVisualNames: string[] = [];
+  let sceneAdaptedNames: string[] = [];
+  if (options.visualSheets && options.visualSheets.length > 0) {
+    const layered = applyLayeredVisualConsistency(sourceExcerpt || lines.join('\n'), options.visualSheets, {
+      explicitIds: options.portraitForCastId ? [options.portraitForCastId] : undefined,
+      language: lang,
+      stylePreset: options.stylePreset,
+    });
+    appliedVisualNames = layered.appliedNames;
+    sceneAdaptedNames = layered.sceneAdaptedNames;
+    if (layered.appliedNames.length > 0) {
+      const injectedTail = layered.prompt.slice((sourceExcerpt || lines.join('\n')).length).replace(/^[。.,;\s]+/, '').trim();
+      if (injectedTail) {
+        lines.push(`【分层防换脸辨识核锁定】${injectedTail}`);
+      }
+    }
+  }
+
+  let appliedWorldLabel: string | null = null;
+  const effectiveGenre =
+    options.worldGenre ?? inferWorldVisualGenre(options.worldTitle ?? '', sourceExcerpt);
+  const worldAnchored = applyWorldVisualAnchor('', effectiveGenre, options.worldProfile, lang);
+  if (worldAnchored.prompt) {
+    appliedWorldLabel = worldAnchored.appliedLabel;
+    lines.push(`【世界观视觉锚点 · ${appliedWorldLabel ?? '自定义'}】${worldAnchored.prompt}`);
   }
 
   if (options.framing) {
@@ -402,12 +598,20 @@ export function buildZeroOocDirectorBrief(options: {
     lines.push(`【画面质感偏好（服从原文与外貌锁定）】${options.stylePreference.trim()}`);
   }
 
+  let finalPrompt = lines.join('\n\n');
+  if (options.stylePreset && options.stylePreset.id !== 'default') {
+    finalPrompt = composeStyledImagePrompt(finalPrompt, options.stylePreset, lang);
+  }
+
   return {
-    prompt: lines.join('\n\n'),
+    prompt: finalPrompt,
     includedCast,
     sourceExcerpt,
     scope: options.scope,
     origin,
+    appliedVisualNames,
+    sceneAdaptedNames,
+    appliedWorldLabel,
   };
 }
 
@@ -422,11 +626,111 @@ export function buildCinemaRetakePrompt(original: CinemaShotRecord, note: string
   ].join('\n\n');
 }
 
+/**
+ * Stage 7C: Directed retake prompt builder supporting 6 retake actions, clean style swapping,
+ * anti-face-swap identity reinforcement, and alternate moment selection.
+ */
+export function buildDirectedRetakePrompt(options: {
+  original: CinemaShotRecord;
+  action: CinemaRetakeAction;
+  note?: string;
+  stylePreset?: ImageStylePreset | null;
+  allStylePresets?: readonly ImageStylePreset[];
+  promptLanguage?: ImagePromptLanguage;
+  visualSheets?: readonly CharacterVisualSheet[];
+  worldProfile?: WorldVisualProfile | null;
+  worldGenre?: WorldVisualGenre;
+  momentExcerpt?: string;
+}): {
+  prompt: string;
+  appliedVisualNames: string[];
+  sceneAdaptedNames: string[];
+  appliedWorldLabel: string | null;
+} {
+  const lang: ImagePromptLanguage = options.promptLanguage ?? 'zh';
+  const actionMeta = CINEMA_RETAKE_ACTION_META[options.action];
+  const stripped = options.allStylePresets?.length
+    ? stripKnownStyleTokens(options.original.prompt, options.allStylePresets).basePrompt
+    : options.original.prompt;
+
+  const blocks: string[] = [];
+  if (options.action === 'moment' && options.momentExcerpt?.trim()) {
+    blocks.push(
+      `【电影导演定向重拍 · 改拍本幕瞬间】\n【新选原文依据】\n${options.momentExcerpt.trim()}`,
+    );
+  } else {
+    blocks.push(stripped);
+  }
+
+  blocks.push(`【定向重拍指令 · ${actionMeta.label}】${actionMeta.directive}`);
+
+  let appliedVisualNames: string[] = [];
+  let sceneAdaptedNames: string[] = [];
+  if (options.visualSheets && options.visualSheets.length > 0) {
+    const contextText =
+      options.action === 'moment' && options.momentExcerpt?.trim()
+        ? options.momentExcerpt.trim()
+        : options.original.composition?.sourceExcerpt || stripped;
+    const layered = applyLayeredVisualConsistency(contextText, options.visualSheets, {
+      explicitIds:
+        options.action === 'correctIdentity' ? options.original.targetCastIds : undefined,
+      language: lang,
+      stylePreset: options.stylePreset,
+    });
+    appliedVisualNames = layered.appliedNames;
+    sceneAdaptedNames = layered.sceneAdaptedNames;
+    if (layered.appliedNames.length > 0) {
+      const injectedTail = layered.prompt.slice(contextText.length).replace(/^[。.,;\s]+/, '').trim();
+      if (injectedTail) {
+        blocks.push(
+          options.action === 'correctIdentity'
+            ? `【强制防换脸辨识核校准】${injectedTail}`
+            : `【分层人物视觉锚点】${injectedTail}`,
+        );
+      }
+    }
+  }
+
+  let appliedWorldLabel: string | null = null;
+  if (options.worldProfile && options.worldGenre) {
+    const worldAnchored = applyWorldVisualAnchor('', options.worldGenre, options.worldProfile, lang);
+    if (worldAnchored.prompt && !stripped.includes(worldAnchored.prompt)) {
+      appliedWorldLabel = worldAnchored.appliedLabel;
+      blocks.push(`【世界观视觉锚点 · ${appliedWorldLabel ?? '自定义'}】${worldAnchored.prompt}`);
+    }
+  }
+
+  const detail = options.note?.trim();
+  if (detail) {
+    blocks.push(`【导演补充说明】${detail}`);
+  }
+  blocks.push(
+    '仅在不违背原文事实与已锁定人物辨识核的前提下完成本次重拍，原图保留在版本列表。',
+  );
+
+  let finalPrompt = blocks.join('\n\n');
+  if (options.stylePreset && options.stylePreset.id !== 'default') {
+    finalPrompt = composeStyledImagePrompt(finalPrompt, options.stylePreset, lang);
+  }
+
+  return {
+    prompt: finalPrompt,
+    appliedVisualNames,
+    sceneAdaptedNames,
+    appliedWorldLabel,
+  };
+}
+
 /** A re-shoot from the gallery belongs to the photographed text, even after a swipe or edit. */
 export function buildCinemaRetakeComposition(
   original: CinemaShotRecord,
   note: string,
   fallbackSize: CinemaDirectorConfig['imageSize'],
+  extra?: {
+    retakeAction?: CinemaRetakeAction;
+    stylePresetId?: string;
+    sourceExcerpt?: string;
+  },
 ): CinemaComposition {
   const prior: CinemaComposition = original.composition ?? {
     imageSize: fallbackSize,
@@ -435,7 +739,14 @@ export function buildCinemaRetakeComposition(
     sourceExcerpt: '',
     stylePreference: '',
   };
-  return { ...prior, retakeOf: original.id, retakeNote: note.trim() || undefined };
+  return {
+    ...prior,
+    ...(extra?.sourceExcerpt !== undefined ? { sourceExcerpt: extra.sourceExcerpt } : {}),
+    ...(extra?.stylePresetId !== undefined ? { stylePresetId: extra.stylePresetId } : {}),
+    ...(extra?.retakeAction !== undefined ? { retakeAction: extra.retakeAction } : {}),
+    retakeOf: original.id,
+    retakeNote: note.trim() || undefined,
+  };
 }
 
 export class CinemaError extends Error {}

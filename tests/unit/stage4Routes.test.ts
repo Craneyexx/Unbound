@@ -218,10 +218,15 @@ describe('Stage 4 · durable route settings and vault isolation', () => {
     expect([...secrets.entries()]).toEqual(keys);
   });
 
-  it('persists independent opt-ins while automatic fallback and people extraction start disabled', async () => {
+  it('persists independent opt-ins while automatic fallback, people extraction, and chronicler start disabled', async () => {
     const { store, reopen } = setup();
-    expect(await store.getAssistance()).toEqual({ people: false, recap: true, fallback: false });
-    const desired = { people: true, recap: false, fallback: true };
+    expect(await store.getAssistance()).toEqual({
+      people: false,
+      recap: true,
+      fallback: false,
+      chronicle: false,
+    });
+    const desired = { people: true, recap: false, fallback: true, chronicle: true };
     await store.saveAssistance(desired);
     expect(await reopen().getAssistance()).toEqual(desired);
   });

@@ -24,6 +24,12 @@ export interface ChatTurnMessage {
   openingVariableOverrides?: string[];
   swipeIndex: number;
   createdAt: number;
+  /** When true, turn stays visible in transcript but is omitted from outgoing AI prompts and WorldBook scans. */
+  hiddenFromAi?: boolean;
+  /** When true, marks the initial opening prologue so act numbering starts at `第 1 幕` on the first reply. */
+  isOpening?: boolean;
+  /** Optional AI-attributed speaker tags keyed by exact spoken quote text (never mutates saved prose). */
+  dialogueSpeakers?: Array<{ quote: string; speaker: string }>;
   extra?: Record<string, unknown>;
 }
 
@@ -128,6 +134,25 @@ export function parseChatJsonl(rawText: string): ImportedJsonlChat {
       swipes,
       swipeIndex,
       createdAt: Date.now() + idx,
+      ...(extra?.unbound_hidden_from_ai === true ? { hiddenFromAi: true } : {}),
+      ...(extra?.unbound_is_opening === true ? { isOpening: true } : {}),
+      ...(Array.isArray(extra?.unbound_dialogue_speakers)
+        ? {
+            dialogueSpeakers: (extra.unbound_dialogue_speakers as Array<Record<string, unknown>>)
+              .filter(
+                (entry) =>
+                  entry &&
+                  typeof entry.quote === 'string' &&
+                  entry.quote.trim().length > 0 &&
+                  typeof entry.speaker === 'string' &&
+                  entry.speaker.trim().length > 0,
+              )
+              .map((entry) => ({
+                quote: String(entry.quote),
+                speaker: String(entry.speaker),
+              })),
+          }
+        : {}),
       extra,
     });
   });
@@ -190,9 +215,162 @@ export function serializeChatJsonl(params: {
         // swipe's reasoning when the selected one has none.
         reasoning:
           m.reasoning ?? (typeof m.extra?.reasoning === 'string' ? undefined : m.extra?.reasoning),
+        ...(m.hiddenFromAi === true
+          ? { unbound_hidden_from_ai: true }
+          : { unbound_hidden_from_ai: undefined }),
+        ...(m.isOpening === true
+          ? { unbound_is_opening: true }
+          : { unbound_is_opening: undefined }),
+        ...(m.dialogueSpeakers?.length
+          ? { unbound_dialogue_speakers: m.dialogueSpeakers }
+          : { unbound_dialogue_speakers: undefined }),
       },
     }),
   );
 
   return [headerLine, ...msgLines].join('\n');
+}
+
+export type ChatDependencyKind =
+  | 'card'
+  | 'worldBook'
+  | 'preset'
+  | 'regex'
+  | 'helper'
+  | 'quickReply'
+  | 'plugin';
+
+export interface ChatJsonlDependencyItem {
+  kind: ChatDependencyKind;
+  name: string;
+  matched: boolean;
+  detail?: string;
+}
+
+export interface ChatJsonlDependencyReport {
+  traces: ChatJsonlDependencyItem[];
+  missingItems: ChatJsonlDependencyItem[];
+  matchedItems: ChatJsonlDependencyItem[];
+  warnings: string[];
+  variableCount: number;
+  messageCount: number;
+  namedSpeakers: string[];
+}
+
+function normalizeName(s: string): string {
+  return s.trim().toLowerCase();
+}
+
+/**
+ * Inspects a parsed `.jsonl` chat header/metadata against the user's current
+ * workshop assets to report missing or matched cards, worldbooks, presets, and plugins.
+ */
+export function inspectChatJsonlDependencies(
+  chat: ImportedJsonlChat,
+  workspace: {
+    cards: ReadonlyArray<{ name: string }>;
+    worldBooks: ReadonlyArray<{ name: string }>;
+    presets: ReadonlyArray<{ name: string }>;
+    plugins?: ReadonlyArray<{ name: string }>;
+  },
+): ChatJsonlDependencyReport {
+  const traces: ChatJsonlDependencyItem[] = [];
+  const warnings: string[] = [];
+  const header = chat.header ?? {};
+  const meta =
+    header.chat_metadata && typeof header.chat_metadata === 'object'
+      ? (header.chat_metadata as Record<string, unknown>)
+      : {};
+
+  const cardNames = new Set(workspace.cards.map((c) => normalizeName(c.name)));
+  const wbNames = new Set(workspace.worldBooks.map((w) => normalizeName(w.name)));
+  const presetNames = new Set(workspace.presets.map((p) => normalizeName(p.name)));
+  const pluginNames = new Set((workspace.plugins ?? []).map((p) => normalizeName(p.name)));
+
+  const charName = chat.characterName?.trim();
+  if (charName && charName.toLowerCase() !== 'unused' && charName !== '叙事者') {
+    const matched = cardNames.has(normalizeName(charName));
+    traces.push({
+      kind: 'card',
+      name: charName,
+      matched,
+      detail: matched ? '已在角色画廊中找到同名角色卡' : '角色画廊中未找到同名角色卡',
+    });
+    if (!matched) warnings.push(`缺失角色卡「${charName}」`);
+  }
+
+  const worldRefs: string[] = [];
+  for (const raw of [header.world_info, header.worldbook, meta.world_info, meta.worldbook, meta.world_books]) {
+    if (typeof raw === 'string' && raw.trim()) worldRefs.push(raw.trim());
+    else if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (typeof item === 'string' && item.trim()) worldRefs.push(item.trim());
+        else if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).name === 'string') {
+          worldRefs.push(String((item as Record<string, unknown>).name).trim());
+        }
+      }
+    }
+  }
+  for (const wbName of Array.from(new Set(worldRefs))) {
+    const matched = wbNames.has(normalizeName(wbName));
+    traces.push({
+      kind: 'worldBook',
+      name: wbName,
+      matched,
+      detail: matched ? '已在世界书库中找到同名条目' : '世界书库中未找到同名世界书',
+    });
+    if (!matched) warnings.push(`缺失世界书「${wbName}」`);
+  }
+
+  const presetRefs: string[] = [];
+  for (const raw of [header.preset, header.preset_name, meta.preset, meta.preset_name]) {
+    if (typeof raw === 'string' && raw.trim()) presetRefs.push(raw.trim());
+  }
+  for (const pName of Array.from(new Set(presetRefs))) {
+    const matched = presetNames.has(normalizeName(pName));
+    traces.push({
+      kind: 'preset',
+      name: pName,
+      matched,
+      detail: matched ? '已在预设库中找到同名预设' : '预设库中未找到同名预设',
+    });
+    if (!matched) warnings.push(`缺失预设「${pName}」`);
+  }
+
+  if (meta.regex_scripts && Array.isArray(meta.regex_scripts) && meta.regex_scripts.length > 0) {
+    traces.push({
+      kind: 'regex',
+      name: `记录内引用的正则 (${meta.regex_scripts.length})`,
+      matched: false,
+      detail: '可在工坊「正则」或全局预设中核对',
+    });
+  }
+
+  if (meta.tavern_helper || meta.scripts) {
+    const pluginMatch = pluginNames.size > 0;
+    traces.push({
+      kind: 'helper',
+      name: '酒馆助手 / 脚本状态',
+      matched: pluginMatch,
+      detail: pluginMatch ? '当前已安装全局插件脚本' : '尚未安装对应全局脚本包',
+    });
+  }
+
+  const namedSpeakers = Array.from(
+    new Set(
+      chat.messages
+        .filter((m) => m.role === 'assistant' && m.name.trim())
+        .map((m) => m.name.trim()),
+    ),
+  );
+
+  return {
+    traces,
+    missingItems: traces.filter((t) => !t.matched),
+    matchedItems: traces.filter((t) => t.matched),
+    warnings,
+    variableCount: Object.keys(chat.variables).length,
+    messageCount: chat.messages.length,
+    namedSpeakers,
+  };
 }

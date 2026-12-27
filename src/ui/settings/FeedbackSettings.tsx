@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FolioSwitch } from '@ui/components/primitives/index.js';
+import { FolioSwitch, SlidingSegmented } from '@ui/components/primitives/index.js';
 import { tactile, useFeedback } from '@ui/feedback/tactileFeedback.js';
 import { Ink } from './SettingsTools.js';
 
@@ -14,6 +14,35 @@ export function FeedbackSettings() {
 
   return (
     <div className="pref-groups" data-testid="feedback-studio-section">
+      <section className="pref-card pref-stack" data-testid="feedback-3d-mode-section">
+        <div className="pref-split">
+          <h3>3D 空间表现</h3>
+          <span className="ub-badge">
+            {prefs.sanctuary3dMode === 'full' ? '精雕 3D' : '轻量静雅'}
+          </span>
+        </div>
+        <SlidingSegmented
+          label="3D 空间表现档位"
+          value={prefs.sanctuary3dMode}
+          onChange={(next) => updatePrefs({ sanctuary3dMode: next })}
+          options={[
+            {
+              value: 'full',
+              label: '精雕 3D（默认）',
+              testId: 'sanctuary-3d-mode-full',
+            },
+            {
+              value: 'lite',
+              label: '轻量静雅（0 WebGL）',
+              testId: 'sanctuary-3d-mode-lite',
+            },
+          ]}
+        />
+        <p className="ub-muted">
+          共享单 WebGL 殿堂引擎仅在交互与转场时唤醒 60fps，静止后自动停帧休眠。开启「减少动态效果」时亦会自动降级为 2.5D 高光态。
+        </p>
+      </section>
+
       <section className="pref-card pref-stack" data-testid="feedback-settings-section">
         <div className="pref-split">
           <h3>触感与拟物微音效</h3>
@@ -28,74 +57,70 @@ export function FeedbackSettings() {
           </button>
         </div>
 
-        <div className="pref-switch-list">
+        <div className="pref-switch-grid-2">
           <FolioSwitch
             checked={prefs.hapticsEnabled}
             onChange={(next) => updatePrefs({ hapticsEnabled: next })}
             label="真机触感反馈（Haptics）"
-            description="在书签切换、手牌扫动、开关拨动与 3D 因果骰撞击时调用本机线性马达 / Taptic Engine。"
+            description="书签切换、手牌扫动与 3D 因果骰撞击时调用本机线性马达。"
             testId="switch-haptics"
           />
           <FolioSwitch
             checked={prefs.soundEnabled}
             onChange={(next) => updatePrefs({ soundEnabled: next })}
             label="程序化拟物微音效"
-            description="基于 Web Audio API 实时合成纸页轻摩擦、木石清敲与手牌拂过微声，零音频包体积，空闲 650ms 自动释放音频上下文。"
+            description="实时合成纸页轻摩擦与木石清敲，零音频包体积，空闲自动释放。"
             testId="switch-sound"
           />
           <FolioSwitch
             checked={prefs.reducedMotion}
             onChange={(next) => updatePrefs({ reducedMotion: next })}
             label="减少动态效果（无障碍降级）"
-            description="关闭弹簧滑移、展卷过渡与 3D WebGL 抛掷动画（因果骰自动无报错切至 2D 几何印章），并同步尊重系统设置。"
+            description="关闭过渡动画并切至 2D 静雅模式，同步尊重系统设置。"
             testId="switch-reduced-motion"
           />
         </div>
-      </section>
 
-      <section className="pref-card pref-stack">
-        <h3>实体器物试音台</h3>
-        <p className="ub-muted" role="status">
-          {lastSample}
-        </p>
-        <div className="pref-audition-grid">
+        <div className="pref-audition-strip" role="group" aria-label="轻音试音">
+          <span className="pref-audition-label">试音</span>
           <button
             type="button"
-            className="pref-audition-btn"
+            className="pref-audition-pill"
             data-testid="audition-page"
             onClick={() => audition('展卷翻页', () => tactile.page())}
           >
-            <strong>展卷翻页</strong>
-            <small>纸页轻拂</small>
+            翻页
           </button>
           <button
             type="button"
-            className="pref-audition-btn"
+            className="pref-audition-pill"
             data-testid="audition-card"
             onClick={() => audition('手牌翻面', () => tactile.cardFlip())}
           >
-            <strong>手牌翻面</strong>
-            <small>厚卡轻折</small>
+            翻牌
           </button>
           <button
             type="button"
-            className="pref-audition-btn"
+            className="pref-audition-pill"
             data-testid="audition-dice-soft"
             onClick={() => audition('因果骰落定 · 轻敲', () => tactile.impact(0.28))}
           >
-            <strong>细碎停稳</strong>
-            <small>低速轻敲</small>
+            轻敲
           </button>
           <button
             type="button"
-            className="pref-audition-btn"
+            className="pref-audition-pill"
             data-testid="audition-dice-hard"
             onClick={() => audition('因果骰撞桌 · 重击', () => tactile.impact(0.92))}
           >
-            <strong>重掷落桌</strong>
-            <small>高速闷响</small>
+            重掷
           </button>
         </div>
+        {lastSample !== '轻触下方器物试音台，感受本机声震联动。' && (
+          <small className="ub-muted" role="status">
+            {lastSample}
+          </small>
+        )}
       </section>
     </div>
   );

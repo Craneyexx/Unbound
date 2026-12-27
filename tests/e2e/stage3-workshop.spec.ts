@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { clickMainTab } from './navHelper.js';
 import {
   portraitCard,
   bankText,
@@ -14,11 +15,18 @@ test.use({ viewport: { width: 390, height: 844 } });
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
   await page.getByTestId('tab-tavern').click();
+  await page.getByTestId('workshop-view-list').click();
   await expect(page.getByTestId('workshop-card')).toHaveAttribute('aria-selected', 'true');
 });
 function ui(page: Page) {
   const by = (id: string) => page.getByTestId(id);
-  const tap = (id: string) => by(id).click();
+  const tap = async (id: string) => {
+    if (id.startsWith('tab-')) {
+      await clickMainTab(page, id);
+      return;
+    }
+    await by(id).click();
+  };
   const top = () => page.locator('.wk-shade:not([aria-hidden])').getByTestId('workshop-sheet');
   const close = () => top().getByTestId('close-workshop-sheet').click();
   const fill = (id: string, value: string) => by(id).fill(value);
@@ -55,6 +63,14 @@ async function route(page: Page) {
     [key: string]: unknown;
   }> = [];
   await page.route('**/__dev_proxy*', async (r) => {
+    const raw = r.request().postData() || '';
+    if (raw.includes('统一幕后场记总管')) {
+      await r.fulfill({
+        contentType: 'text/event-stream',
+        body: 'data: {"choices":[{"delta":{"content":"{\\"dialogueSpeakers\\":{}}"}}]}\n\ndata: [DONE]\n\n',
+      });
+      return;
+    }
     calls.push(r.request().postDataJSON());
     const content = '【台词】「回响第' + calls.length + '次」';
     await r.fulfill({
@@ -64,7 +80,7 @@ async function route(page: Page) {
     });
   });
   await tap('tab-settings');
-  await page.getByTestId('settings-routes').click();
+  await page.getByTestId('settings-go-workshop-compass').click();
   await page.getByTestId('route-add').click();
   await fill('input-endpoint-url', 'https://workshop.invalid/v1');
   await fill('input-model-name', 'workshop-local');
@@ -258,9 +274,10 @@ test('stage3 preset composition, custom role and all six parameters affect the w
   await tap('tab-theater');
   await fill('input-theater-action', '再问一句');
   await tap('btn-send-action');
-  await expect(page.getByText(/绑定的预设或角色卡不可用/).first()).toBeVisible();
-  await expect(by('input-theater-action')).toHaveValue('再问一句');
-  expect(calls).toHaveLength(1);
+  // Pure Global mode: deleting the active global preset cleanly falls back to the default preset.
+  await expect(by('theater-stage')).toContainText('回响第2次');
+  expect(calls).toHaveLength(2);
+  expect(JSON.stringify(calls[1])).not.toContain('当前地点：雾港');
 });
 
 test('stage3 world book trigger modes, matching evidence, placement and settings round trip', async ({

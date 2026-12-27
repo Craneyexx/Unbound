@@ -1,17 +1,38 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { clickMainTab } from './navHelper.js';
 
 const scene = readFileSync('tests/fixtures/stage2-scene.png');
 const portraitPath = 'tests/fixtures/stage2-portrait.png';
 function details(page: Page) {
   const by = (id: string) => page.getByTestId(id);
-  const tap = (id: string) => by(id).click();
+  const tap = async (id: string) => {
+    if (id.startsWith('tab-')) {
+      await clickMainTab(page, id);
+      return;
+    }
+    await by(id).click();
+  };
   const draft = by('input-theater-action');
   const panel = async (id: string) => {
     await tap('btn-open-theater-drawer');
+    if (id === 'logs') {
+      await tap('btn-menu-open-log-center');
+      await expect(by('request-log-center')).toBeVisible();
+      if (await by('log-filter-narration').isVisible().catch(() => false)) {
+        await tap('log-filter-narration');
+      }
+      return;
+    }
     await tap('drawer-tab-' + id);
   };
-  const close = () => tap('btn-close-sheet');
+  const close = async () => {
+    if (await by('request-log-center').isVisible().catch(() => false)) {
+      await tap('tab-theater');
+      return;
+    }
+    await tap('btn-close-sheet');
+  };
   const idle = async () => {
     await expect(by('btn-open-theater-drawer')).toBeEnabled();
     await expect(draft).toBeEnabled();
@@ -32,12 +53,17 @@ async function start(page: Page, respond: (route: Route, requestNo: number) => P
   const { by, tap } = details(page);
   const requests: Record<string, unknown>[] = [];
   await page.route('**/__dev_proxy*', async (route) => {
+    const raw = route.request().postData() || '';
+    if (raw.includes('统一幕后场记总管')) {
+      await reply(route, '{"dialogueSpeakers":{}}');
+      return;
+    }
     requests.push(route.request().postDataJSON());
     await respond(route, requests.length);
   });
   await page.goto('/');
   await tap('tab-settings');
-  await page.getByTestId('settings-routes').click();
+  await page.getByTestId('settings-go-workshop-compass').click();
   await page.getByTestId('route-add').click();
   await by('input-endpoint-url').fill('https://test-stage.invalid/v1');
   await by('input-model-name').fill('test-model');
@@ -132,7 +158,7 @@ test('stage2 slow draft saves, cancelled reply and explicit resume never double-
   expect(JSON.stringify(calls)).not.toContain('这是下一句');
   await panel('logs');
   await expect(by('request-log-item')).toHaveCount(3);
-  await page.getByLabel('选择请求').selectOption({ index: 1 });
+  await by('request-log-item').nth(1).click();
   await expect(by('request-log-section')).toContainText('已取消');
 });
 
@@ -175,12 +201,13 @@ test('stage2 multiple sandbox writes are merged, a fork gets a fresh frame and a
   const card =
     "<html><head></head><body><input id=\"local\"><button onclick=\"UnboundCardBridge.setVar('甲','第一值');UnboundCardBridge.setVar('乙','第二值')\">传回变量</button><button onclick=\"document.getElementById('result').textContent=UnboundCardBridge.getVar('天色')\">读取变量</button><output id=\"result\"></output></body></html>";
   await importStory(page, [{ mes: '渡口。\n\n' + card, name: '守灯人', is_user: false }]);
-  const frame = page.frameLocator('iframe[sandbox="allow-scripts"]');
+  const frame = page.frameLocator('iframe[sandbox="allow-scripts allow-same-origin"]');
   await frame.locator('#local').fill('父分支未提交的状态');
   await frame.getByText('传回变量').click();
   await panel('session');
   await expect(by('session-var-pill').filter({ hasText: '甲=第一值' })).toHaveCount(1);
   await expect(by('session-var-pill').filter({ hasText: '乙=第二值' })).toHaveCount(1);
+  await tap('btn-toggle-var-editor');
   await by('input-var-key').fill('天色');
   await by('input-var-val').fill('大雨将至');
   await tap('btn-add-var');
@@ -271,13 +298,13 @@ test('stage2 display-only rules, cancellation, local image retry and swipe-speci
     expect(call.prompt).toContain('雾气漫过河岸');
     expect(call.prompt).not.toContain('机密原稿');
   }
-  await page.getByRole('button', { name: '下一候选' }).click();
+  await tap('btn-stage-greeting-next');
   await expect(by('theater-stage')).toContainText('晴天，骄阳当空。');
   await expect(by('turn-cinema-shot')).toHaveCount(0);
   await panel('gallery');
   await expect(by('cinema-gallery-shot')).toHaveCount(1);
   await close();
-  await page.getByRole('button', { name: '上一候选' }).click();
+  await tap('btn-stage-greeting-prev');
   await expect(by('turn-cinema-shot')).toHaveCount(1);
   await resume();
   await expect(by('turn-cinema-shot')).toHaveCount(1);
@@ -404,7 +431,7 @@ test('stage2 local portrait choice survives the lightbox and forking only inheri
   await close();
   if (browserName === 'chromium') {
     await tap('tab-settings');
-    await page.getByTestId('settings-archive').click();
+    await page.getByTestId('settings-vault-archive').click();
     const file = page.waitForEvent('download');
     await tap('btn-export-archive-json');
     const json = JSON.parse(readFileSync(await (await file).path(), 'utf-8'));
@@ -602,15 +629,17 @@ test('stage2 copy exports retain unknown extensions and have an offline fallback
   };
   await page.goto('/');
   await tap('tab-settings');
-  await page.getByTestId('settings-routes').click();
+  await page.getByTestId('settings-go-workshop-compass').click();
   await page.getByTestId('route-add').click();
   await by('input-endpoint-url').fill('https://test-stage.invalid/v1');
   await by('input-model-name').fill('test-model');
   await page.getByPlaceholder(/^API Key/).fill('test-key-never-export');
   await tap('btn-save-route');
   await expect(by('model-route-item')).toHaveCount(1);
+  await tap('tab-settings');
   if (await by('settings-back').isVisible()) await tap('settings-back');
   await page.getByTestId('settings-appearance').click();
+  await page.getByText('主题包导入与导出（JSON）').click();
   const theme = JSON.parse(await copied('btn-copy-theme'));
   expect(JSON.stringify(theme)).toContain('柔雾');
   await tap('tab-tavern');
@@ -654,7 +683,7 @@ test('stage2 copy exports retain unknown extensions and have an offline fallback
   expect(jsonl).not.toContain('TESTHIDDEN');
   await close();
   await tap('tab-settings');
-  await page.getByTestId('settings-archive').click();
+  await page.getByTestId('settings-vault-archive').click();
   const bundle = await copied('btn-copy-archive-json');
   expect(bundle).toContain('行至灯塔');
   expect(bundle).not.toMatch(/test-key-never-export|TESTHIDDEN/);
@@ -674,8 +703,12 @@ test('stage2 a narrow cast editor keeps personal drafts, pending relationships, 
 }) => {
   await page.setViewportSize({ width: 320, height: 600 });
   const { by, tap, panel, draft, close, resume, idle } = details(page);
-  const edit = async (name: string) =>
-    by('cast-dossier-item').filter({ hasText: name }).getByTestId('btn-edit-cast').click();
+  const edit = async (name: string) => {
+    await by('cast-dossier-item').filter({ hasText: name }).getByTestId('btn-edit-cast').click();
+    if (await by('btn-enter-cast-edit').isVisible().catch(() => false)) {
+      await tap('btn-enter-cast-edit');
+    }
+  };
   await page.goto('/');
   await tap('tab-theater');
   await idle();
@@ -709,10 +742,14 @@ test('stage2 a narrow cast editor keeps personal drafts, pending relationships, 
   await tap('btn-open-character-deck');
   await expect(by('deck-focused-detail')).toContainText('阿芸');
   await tap('btn-deck-flip');
-  await expect(by('deck-back-more')).toBeVisible();
-  await by('deck-card-back').evaluate((el) => (el.scrollTop = el.scrollHeight));
-  await expect(by('deck-back-more')).toHaveCount(0);
-  await expect(by('deck-card-back')).toContainText('尾页上还有一行小字。');
+  await expect(by('deck-card-back')).toContainText('少年时读过那本书');
+  // Full 300-line bio lives in the expandable Character Codex sheet (card back stays concise at 2 lines)
+  await tap('btn-deck-open-codex');
+  await expect(by('character-codex-sheet')).toBeVisible();
+  await expect(by('character-codex-sheet')).toContainText('尾页上还有一行小字。');
+  await page.getByRole('button', { name: '关闭' }).click();
+  await tap('btn-open-character-deck');
+  await expect(by('deck-focused-detail')).toContainText('阿芸');
   await page.keyboard.press('ArrowRight');
   await expect(by('deck-focused-detail')).toContainText('阿禾');
   await expect(by('deck-relationship-labels')).toContainText('阿芸');
@@ -776,6 +813,7 @@ test('stage2 long bank passages have full evidence, can be disabled and removed,
   await expect(by('databank-item')).toHaveCount(0);
   await close();
   await panel('session');
+  await tap('btn-toggle-var-editor');
   await by('input-var-key').fill('日历');
   await by('input-var-val').fill('上元');
   await tap('btn-add-var');
@@ -804,7 +842,7 @@ test('stage2 non-streaming JSON keeps the original route and a malformed 200 nev
   });
   const { by, tap, idle, send, panel, close } = details(page);
   await tap('tab-settings');
-  await page.getByTestId('settings-routes').click();
+  await page.getByTestId('settings-go-workshop-compass').click();
   await page.getByTestId('route-add').click();
   await by('input-endpoint-url').fill('https://backup.invalid/v1');
   await by('input-model-name').fill('backup-model');
@@ -995,11 +1033,11 @@ test('stage2 synthetic nonzero safe areas protect header, editor, sheet, hand an
   for (const portrait of [true, false]) {
     await orientation(portrait);
     await inside(
+      'btn-theater-back-lobby',
       'btn-open-theater-drawer',
       'btn-open-branches',
       'input-theater-action',
       'btn-configure-model-inline',
-      'tab-theater',
     );
     await tap('btn-open-character-deck');
     await inside(
@@ -1098,7 +1136,7 @@ test('stage2 storage diagnostic shows progress and prevents a duplicate round tr
   await page.goto('/');
   const { tap, by } = details(page);
   await tap('tab-settings');
-  await page.getByTestId('settings-advanced').click();
+  await page.getByTestId('settings-diagnostics').click();
   const probe = by('btn-run-storage-probe');
   const result = by('storage-probe-result');
   await expect(probe).toBeEnabled();

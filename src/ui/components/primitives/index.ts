@@ -7,3 +7,7 @@ export { ToastProvider, useToast } from './FolioToast.js';
 export type { ToastTone, ToastItem } from './FolioToast.js';
 export { EmptyState } from './EmptyState.js';
 export type { EmptyStateProps, EmptyGlyphKind } from './EmptyState.js';
+export { YueSealBadge } from './YueSealBadge.js';
+export type { YueSealBadgeProps, YueSealTone } from './YueSealBadge.js';
+export { CollapsibleHeader } from './CollapsibleHeader.js';
+export type { CollapsibleHeaderProps } from './CollapsibleHeader.js';

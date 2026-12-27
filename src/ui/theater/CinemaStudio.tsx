@@ -1,6 +1,6 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ModelProfile, ModelProfileStore } from '@core/ai/modelProfiles.js';
-import type { StreamHttpHandle, StreamHttpPort } from '@core/ports/index.js';
+import type { StoragePort, StreamHttpHandle, StreamHttpPort } from '@core/ports/index.js';
 import type { ChatTurnMessage } from '@core/tavern/chatJsonl.js';
 import {
   describeAppearanceCompact,
@@ -14,12 +14,14 @@ import {
   CinemaError,
   buildCinemaImageBody,
   buildCinemaRetakeComposition,
-  buildCinemaRetakePrompt,
+  buildDirectedRetakePrompt,
   buildZeroOocDirectorBrief,
   cinemaImageMime,
   cinemaSourceOptions,
   cinemaTurnVersion,
   deriveOpenAIImagesUrl,
+  findUnportraitedCastQueue,
+  formatCinemaLocationText,
   generateDirectorImageBytes,
   portraitCameraSettings,
   resolveCinemaImageProfile,
@@ -28,19 +30,34 @@ import {
   type CinemaDirectorConfig,
   type CinemaFraming,
   type CinemaGalleryStore,
+  type CinemaRetakeAction,
   type CinemaScope,
   type CinemaShotRecord,
 } from '@core/theater/cinemaDirector.js';
+import {
+  BUILTIN_IMAGE_STYLE_PRESETS,
+  findImageStylePreset,
+  ImageStylePresetStore,
+  type ImageStylePreset,
+} from '@core/theater/imageStylePresets.js';
+import {
+  inferWorldVisualGenre,
+  projectSessionVisualSheets,
+} from '@core/theater/visualConsistency.js';
 import type { TheaterSession } from '@core/theater/sessionStore.js';
 import { compressImageBytesForGallery } from '@ui/utils/imageCompress.js';
 import { SlidingSegmented } from '@ui/components/primitives/index.js';
+import { tactile } from '@ui/feedback/tactileFeedback.js';
 import { CinemaIcon, ShotButton, ShotPicture, cinemaReelKey, shotCaption } from './CinemaMedia.js';
+import { CinemaRetakeSheet } from './CinemaRetakeSheet.js';
 import './cinemaStudio.css';
+import './cinema7c.css';
 
 export { InlineShots } from './CinemaMedia.js';
 
 type ShootTarget =
   | { kind: 'scene'; turnId: string }
+  | { kind: 'inline-tag'; turnId: string; tagIndex: number; tagPrompt: string }
   | { kind: 'portrait'; castId: string }
   | { kind: 'retake'; shotId: string };
 
@@ -55,6 +72,7 @@ interface StudioProps {
   save: (session: TheaterSession) => Promise<void>;
   target: CinemaTarget;
   store: CinemaGalleryStore;
+  storage: StoragePort;
   profiles: ModelProfile[];
   profileStore: ModelProfileStore;
   http: StreamHttpPort;
@@ -62,6 +80,7 @@ interface StudioProps {
   getDisplayText: (turn: ChatTurnMessage) => string;
   onRefresh: () => Promise<void>;
   onTarget: (next: CinemaTarget) => void;
+  onOpenVisualAnchor?: () => void;
   onCaptured: () => void;
   onSettings: () => void;
   onDirtyChange?: (value: boolean) => void;
@@ -125,7 +144,78 @@ function settingsFor(session: TheaterSession): CinemaDirectorConfig {
 }
 
 function locationText(config: CinemaDirectorConfig) {
-  return config.locations?.find((place) => place.id === config.selectedLocationId)?.text ?? '';
+  const found = config.locations?.find((place) => place.id === config.selectedLocationId);
+  return found ? formatCinemaLocationText(found) : '';
+}
+
+function PortraitQueueStrip({
+  session,
+  shots,
+  onShootPortrait,
+  onDismiss,
+}: {
+  session: TheaterSession;
+  shots: readonly CinemaShotRecord[];
+  onShootPortrait: (castId: string) => void;
+  onDismiss: (castId: string) => void;
+}) {
+  const queue = useMemo(
+    () =>
+      findUnportraitedCastQueue(
+        session.castDossiers,
+        shots,
+        session.cinemaConfig?.dismissedPortraitQueueIds,
+      ),
+    [session.castDossiers, session.cinemaConfig?.dismissedPortraitQueueIds, shots],
+  );
+  if (queue.length === 0) return null;
+  return (
+    <section className="ub-cin-queue" data-testid="cinema-portrait-queue">
+      <div className="ub-cin-queue-head">
+        <strong>待定妆人物（{queue.length}）</strong>
+        <small>仅在点开拍摄后手动生成，绝不自动扣费</small>
+      </div>
+      <div className="ub-cin-queue-row">
+        {queue.map((person) => (
+          <div key={person.id} className="ub-cin-queue-card" data-testid={`portrait-queue-item-${person.id}`}>
+            <div className="ub-cin-queue-person">
+              <span className="ub-cin-queue-seal" aria-hidden="true">
+                {person.name.trim().slice(0, 1) || '人'}
+              </span>
+              <div className="ub-cin-queue-meta">
+                <strong>{person.name}</strong>
+                <small>{person.roleTag || (person.presence === 'present' ? '当前在场' : '档案人物')}</small>
+              </div>
+            </div>
+            <div className="ub-cin-queue-btns">
+              <button
+                type="button"
+                className="ub-btn ub-btn-primary"
+                data-testid={`btn-queue-shoot-${person.id}`}
+                onClick={() => {
+                  tactile.select();
+                  onShootPortrait(person.id);
+                }}
+              >
+                拍定妆照
+              </button>
+              <button
+                type="button"
+                className="ub-cin-link"
+                data-testid={`btn-queue-dismiss-${person.id}`}
+                onClick={() => {
+                  tactile.tap();
+                  onDismiss(person.id);
+                }}
+              >
+                暂不需要
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 interface ConfigFields {
@@ -258,38 +348,69 @@ function Locations({
   input,
   setInput,
 }: ConfigFields & { input: string; setInput: (value: string) => void }) {
-  const rows = config.locations ?? [];
+  const [nameInput, setNameInput] = useState('');
+  const [atmoInput, setAtmoInput] = useState('');
+  const rows = [...(config.locations ?? [])].sort(
+    (a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0),
+  );
   return (
-    <>
+    <div className="ub-cin-archive" data-testid="cinema-location-archive">
       <p className="ub-cin-description">
-        记下能辨认这个地方的景物与光线。选中的地点只用于之后的分镜，定妆照和旧图保持原样。
+        记下可复用的场景地点与光影氛围。选中的地点只用于之后的分镜，定妆照和旧图保持原样。
       </p>
       <form
-        className="ub-cin-add"
+        className="ub-cin-archive-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!input.trim()) return;
-          onChange(withCinemaLocation(config, input));
+          if (!input.trim() && !nameInput.trim()) return;
+          onChange(
+            withCinemaLocation(config, input, {
+              name: nameInput,
+              atmosphere: atmoInput,
+            }),
+          );
           setInput('');
+          setNameInput('');
+          setAtmoInput('');
         }}
       >
-        <input
-          className="ub-input"
-          aria-label="地点与环境"
-          data-testid="input-cinema-location"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="如，渡口木栈桥，朝西的一排暖灯"
-        />
-        <button
-          className="ub-btn"
-          disabled={!input.trim()}
-          type="submit"
-          data-testid="btn-add-location"
-        >
-          <CinemaIcon name="plus" size={15} />
-          加入
-        </button>
+        <div className="ub-cin-archive-pair">
+          <input
+            className="ub-input"
+            aria-label="地点名称"
+            data-testid="input-cinema-location-name"
+            value={nameInput}
+            onChange={(e) => setNameInput(e.target.value)}
+            placeholder="地点简称（如：渡口栈桥）"
+          />
+          <input
+            className="ub-input"
+            aria-label="光影氛围"
+            data-testid="input-cinema-location-atmo"
+            value={atmoInput}
+            onChange={(e) => setAtmoInput(e.target.value)}
+            placeholder="光影氛围（如：冷雨暖灯）"
+          />
+        </div>
+        <div className="ub-cin-add">
+          <input
+            className="ub-input"
+            aria-label="地点与环境"
+            data-testid="input-cinema-location"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="景物细节，如：朝西的一排旧灯笼与青石台阶"
+          />
+          <button
+            className="ub-btn"
+            disabled={!input.trim() && !nameInput.trim()}
+            type="submit"
+            data-testid="btn-add-location"
+          >
+            <CinemaIcon name="plus" size={15} />
+            加入
+          </button>
+        </div>
       </form>
       <div className="ub-cin-places">
         <button
@@ -313,13 +434,33 @@ function Locations({
               onClick={() => onChange({ ...config, selectedLocationId: place.id })}
             >
               <CinemaIcon name="location" />
-              <span>{place.text}</span>
+              <span className="ub-cin-place-label">
+                {place.name && <strong>{place.name}</strong>}
+                <span>{place.text}</span>
+                {place.atmosphere && <small>氛围：{place.atmosphere}</small>}
+              </span>
               {config.selectedLocationId === place.id && <CinemaIcon name="check" />}
             </button>
             <button
               type="button"
               className="ub-cin-link"
-              aria-label={'从地点库移除' + place.text}
+              aria-label={place.pinned ? '取消置顶' : '置顶地点'}
+              data-testid="btn-pin-location"
+              onClick={() =>
+                onChange({
+                  ...config,
+                  locations: (config.locations ?? []).map((item) =>
+                    item.id === place.id ? { ...item, pinned: !item.pinned } : item,
+                  ),
+                })
+              }
+            >
+              {place.pinned ? '已顶' : '置顶'}
+            </button>
+            <button
+              type="button"
+              className="ub-cin-link"
+              aria-label={'从地点库移除' + (place.name || place.text)}
               data-testid="btn-delete-location"
               onClick={() => onChange(withoutCinemaLocation(config, place.id))}
             >
@@ -328,7 +469,7 @@ function Locations({
           </div>
         ))}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -336,6 +477,7 @@ function CinemaSettings({
   target,
   pendingShot,
   session,
+  shots,
   save,
   onTarget,
   profiles,
@@ -381,7 +523,9 @@ function CinemaSettings({
       setSaving(false);
     }
   };
-  const available = profiles.filter((p) => p.enabled && p.provider === 'openai' && p.purpose !== 'embedding');
+  const available = profiles.filter(
+    (p) => p.enabled && p.provider === 'openai' && p.purpose !== 'embedding' && p.purpose !== 'tts',
+  );
   return (
     <div className="ub-cin" data-testid="cinema-settings">
       <div className="ub-cin-nav">
@@ -408,6 +552,20 @@ function CinemaSettings({
         </button>
       </div>
       {confirmBar}
+      <PortraitQueueStrip
+        session={session}
+        shots={shots}
+        onShootPortrait={(castId) => leave(() => onTarget({ kind: 'portrait', castId }))}
+        onDismiss={(castId) => {
+          const prev = settingsFor(session);
+          const nextDismissed = Array.from(
+            new Set([...(prev.dismissedPortraitQueueIds ?? []), castId]),
+          );
+          const nextCfg = { ...prev, dismissedPortraitQueueIds: nextDismissed };
+          setConfig((c) => ({ ...c, dismissedPortraitQueueIds: nextDismissed }));
+          void save({ ...session, cinemaConfig: nextCfg });
+        }}
+      />
       <fieldset disabled={saving} className="ub-cin-form">
         {locations ? (
           <Locations
@@ -568,6 +726,21 @@ function CinemaGallery({ shots, onTarget, store, session, save, onRefresh }: Stu
           设置
         </button>
       </div>
+      <PortraitQueueStrip
+        session={session}
+        shots={shots}
+        onShootPortrait={(castId) => onTarget({ kind: 'portrait', castId })}
+        onDismiss={(castId) => {
+          const prev = settingsFor(session);
+          const nextDismissed = Array.from(
+            new Set([...(prev.dismissedPortraitQueueIds ?? []), castId]),
+          );
+          void save({
+            ...session,
+            cinemaConfig: { ...prev, dismissedPortraitQueueIds: nextDismissed },
+          });
+        }}
+      />
       {!list.length && (
         <div className="ub-cin-empty">
           <CinemaIcon name="film" size={42} />
@@ -1038,8 +1211,29 @@ function Shoot({
   target: ShootTarget;
   editingSettings: boolean;
 }) {
-  const { session, profiles, store, shots, onTarget, onSettings, save } = props;
+  const { session, profiles, store, storage, shots, onTarget, onOpenVisualAnchor, onSettings, save } = props;
   const castId = target.kind === 'portrait' ? target.castId : undefined;
+  const inlineTag = target.kind === 'inline-tag' ? target : null;
+  const [stylePresets, setStylePresets] = useState<ImageStylePreset[]>([
+    ...BUILTIN_IMAGE_STYLE_PRESETS,
+  ]);
+  const [selectedStyleId, setSelectedStyleId] = useState<string>(
+    () => session.cinemaConfig?.stylePresetId ?? 'default',
+  );
+  const [retakeAction, setRetakeAction] = useState<CinemaRetakeAction>('recompose');
+  const [retakeMomentIdx, setRetakeMomentIdx] = useState<number>(0);
+
+  useEffect(() => {
+    let alive = true;
+    const presetStore = new ImageStylePresetStore(storage);
+    void presetStore.listAllPresets().then((all) => {
+      if (alive) setStylePresets(all);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [storage]);
+
   const [adjustments, setAdjustments] = useState<CameraAdjustments>({});
   // A trip to director settings can change the route and style. Keep only explicit shot edits
   // over those live settings so the preview and dispatched request always use the same model.
@@ -1085,33 +1279,122 @@ function Shoot({
   const portraits = person
     ? shots.filter((s) => s.origin === 'cast-portrait' && s.targetCastIds.includes(person.id))
     : [];
-  const turnId = target.kind === 'scene' ? target.turnId : (original?.turnId ?? null);
+  const turnId =
+    target.kind === 'scene' || target.kind === 'inline-tag'
+      ? target.turnId
+      : (original?.turnId ?? null);
   const turnIndex = session.messages.findIndex((m) => m.id === turnId);
   const turn = session.messages[turnIndex];
   const prose = useMemo(
-    () => (target.kind === 'scene' && turn ? props.getDisplayText(turn) : ''),
-    [target.kind, turn, props.getDisplayText],
+    () => (turn ? props.getDisplayText(turn) : ''),
+    [turn, props.getDisplayText],
   );
   const moments = useMemo(() => cinemaSourceOptions(prose, config.scope), [prose, config.scope]);
+  const retakeFragments = useMemo(
+    () => cinemaSourceOptions(prose, 'fragment').excerpts,
+    [prose],
+  );
   const currentMoment = excerptIndex ?? moments.preferred;
+  const visualSheets = useMemo(
+    () =>
+      session.pureTavernMode
+        ? []
+        : projectSessionVisualSheets({
+            userName: session.userName,
+            protagonistProfile: session.protagonistProfile,
+            castDossiers: session.castDossiers,
+            storedSheets: session.visualSheets,
+          }),
+    [session],
+  );
+  const worldProfile = session.worldVisualProfile ?? config.worldVisualProfile ?? null;
+  const worldTitle = session.canon?.bookTitle ?? session.title;
+  const worldGenre = useMemo(
+    () => inferWorldVisualGenre(worldTitle, session.canon?.excerpt ?? prose),
+    [prose, session.canon?.excerpt, worldTitle],
+  );
+  const activeStylePreset = useMemo(
+    () => findImageStylePreset(stylePresets, selectedStyleId),
+    [selectedStyleId, stylePresets],
+  );
+  const promptLanguage = config.promptLanguage ?? 'zh';
   const promptData = useMemo(
     () =>
       buildZeroOocDirectorBrief({
         prose,
+        inlineTagPrompt: inlineTag?.tagPrompt,
         scope: config.scope,
         cast: session.castDossiers ?? [],
         stylePreference: config.stylePreference,
-        worldTitle: session.canon?.bookTitle ?? session.title,
+        stylePreset: activeStylePreset,
+        promptLanguage,
+        visualSheets,
+        worldProfile,
+        worldGenre,
+        worldTitle,
         portraitForCastId: castId,
         excerptIndex,
         framing: config.framing,
         location: locationText(config),
       }),
-    [prose, config, session, castId, excerptIndex],
+    [
+      prose,
+      inlineTag?.tagPrompt,
+      config,
+      session.castDossiers,
+      activeStylePreset,
+      promptLanguage,
+      visualSheets,
+      worldProfile,
+      worldGenre,
+      worldTitle,
+      castId,
+      excerptIndex,
+    ],
+  );
+  const directedRetake = useMemo(
+    () =>
+      original
+        ? buildDirectedRetakePrompt({
+            original,
+            action: retakeAction,
+            note,
+            stylePreset: activeStylePreset,
+            allStylePresets: stylePresets,
+            promptLanguage,
+            visualSheets,
+            worldProfile,
+            worldGenre,
+            momentExcerpt:
+              retakeAction === 'moment'
+                ? retakeFragments[Math.min(retakeMomentIdx, Math.max(0, retakeFragments.length - 1))]
+                : undefined,
+          })
+        : null,
+    [
+      original,
+      retakeAction,
+      note,
+      activeStylePreset,
+      stylePresets,
+      promptLanguage,
+      visualSheets,
+      worldProfile,
+      worldGenre,
+      retakeFragments,
+      retakeMomentIdx,
+    ],
   );
   const profile = resolveCinemaImageProfile(profiles, config.imageProfileId);
   const composition = original
-    ? buildCinemaRetakeComposition(original, note, config.imageSize)
+    ? buildCinemaRetakeComposition(original, note, config.imageSize, {
+        retakeAction,
+        stylePresetId: activeStylePreset.id,
+        sourceExcerpt:
+          retakeAction === 'moment'
+            ? retakeFragments[Math.min(retakeMomentIdx, Math.max(0, retakeFragments.length - 1))]
+            : undefined,
+      })
     : {
         framing: config.framing ?? 'medium',
         location: person ? '' : locationText(config),
@@ -1119,8 +1402,21 @@ function Shoot({
         sourceExcerpt: promptData.sourceExcerpt,
         sourceVersion: turn ? cinemaTurnVersion(turn) : undefined,
         stylePreference: config.stylePreference,
+        stylePresetId: activeStylePreset.id,
+        ...(inlineTag
+          ? { inlineTagIndex: inlineTag.tagIndex, inlineTagPrompt: inlineTag.tagPrompt }
+          : {}),
       };
-  const prompt = original ? buildCinemaRetakePrompt(original, note) : promptData.prompt;
+  const prompt = directedRetake ? directedRetake.prompt : promptData.prompt;
+  const activeAppliedNames = directedRetake
+    ? directedRetake.appliedVisualNames
+    : (promptData.appliedVisualNames ?? []);
+  const activeAdaptedNames = directedRetake
+    ? directedRetake.sceneAdaptedNames
+    : (promptData.sceneAdaptedNames ?? []);
+  const activeWorldLabel = directedRetake
+    ? directedRetake.appliedWorldLabel
+    : (promptData.appliedWorldLabel ?? null);
   // Leaving the whole theater unmounts the shot. Returning from nested settings does not.
   const pendingShot =
     !!note.trim() ||
@@ -1182,12 +1478,12 @@ function Shoot({
   };
   if (
     (target.kind === 'portrait' && !person) ||
-    (target.kind === 'scene' && !turn) ||
+    ((target.kind === 'scene' || target.kind === 'inline-tag') && !turn) ||
     (target.kind === 'retake' && original?.origin !== 'scene-shot')
   ) {
     return <p>本局资料已变化，请关闭后重新选择。</p>;
   }
-  const noSource = target.kind === 'scene' && !promptData.sourceExcerpt;
+  const noSource = (target.kind === 'scene' || target.kind === 'inline-tag') && !promptData.sourceExcerpt;
   const onConfig = (next: CinemaDirectorConfig) => {
     const changes = { ...adjustments };
     if (config.scope !== next.scope) {
@@ -1208,19 +1504,34 @@ function Shoot({
           {person
             ? '人物定妆'
             : original
-              ? shotCaption(original) + ' · 再拍一版'
-              : '第 ' + (turnIndex + 1) + ' 幕'}
+              ? shotCaption(original) + ' · 定向重拍'
+              : inlineTag
+                ? `第 ${turnIndex + 1} 幕 · [img] 指令 #${inlineTag.tagIndex + 1}`
+                : '第 ' + (turnIndex + 1) + ' 幕'}
         </span>
-        <button
-          type="button"
-          className="ub-cin-link"
-          disabled={busy}
-          data-testid="btn-cinema-settings"
-          onClick={() => onTarget({ kind: 'settings', returnTo: target })}
-        >
-          <CinemaIcon name="settings" size={16} />
-          导演设置
-        </button>
+        <div className="st-row" style={{ gap: 4 }}>
+          {onOpenVisualAnchor && (
+            <button
+              type="button"
+              className="ub-cin-link"
+              disabled={busy}
+              data-testid="btn-cinema-visual-anchor"
+              onClick={() => leave(onOpenVisualAnchor, pendingShot)}
+            >
+              画风与防换脸
+            </button>
+          )}
+          <button
+            type="button"
+            className="ub-cin-link"
+            disabled={busy}
+            data-testid="btn-cinema-settings"
+            onClick={() => onTarget({ kind: 'settings', returnTo: target })}
+          >
+            <CinemaIcon name="settings" size={16} />
+            导演设置
+          </button>
+        </div>
       </div>
       {person && (
         <PortraitReview
@@ -1236,30 +1547,29 @@ function Shoot({
         />
       )}
       {original ? (
-        <div className="ub-cin-retake">
-          <ShotPicture shot={original} store={store} />
-          <div>
-            <h3>保留原镜头</h3>
-            <p>沿用当时的取景、人物与美术说明，只发送文字。新图作为另一个版本保存。</p>
-            <label>
-              这次想微调什么？
-              <textarea
-                className="ub-textarea"
-                rows={2}
-                value={note}
-                disabled={busy}
-                data-testid="input-retake-note"
-                onChange={(event) => setNote(event.target.value)}
-                placeholder="例如，让光线再柔和一些"
-              />
-            </label>
-          </div>
-        </div>
+        <CinemaRetakeSheet
+          original={original}
+          store={store}
+          action={retakeAction}
+          onActionChange={setRetakeAction}
+          stylePresets={stylePresets}
+          selectedStyleId={selectedStyleId}
+          onSelectStyleId={setSelectedStyleId}
+          note={note}
+          onNoteChange={setNote}
+          momentExcerpts={retakeFragments}
+          selectedMomentIndex={retakeMomentIdx}
+          onSelectMomentIndex={setRetakeMomentIdx}
+          appliedVisualNames={activeAppliedNames}
+          sceneAdaptedNames={activeAdaptedNames}
+          appliedWorldLabel={activeWorldLabel}
+          busy={busy}
+        />
       ) : (
         <fieldset disabled={busy} className="ub-cin-form">
           {!person && (
             <div className="ub-cin-source">
-              {moments.excerpts.length > 1 && (
+              {!inlineTag && moments.excerpts.length > 1 && (
                 <div className="ub-cin-moment">
                   <span>取景位置</span>
                   <button
@@ -1296,15 +1606,67 @@ function Shoot({
                   </button>
                 </div>
               )}
-              <details open key={config.scope + currentMoment}>
-                <summary>{noSource ? '取景原文' : CINEMA_SCOPE_META[config.scope].detail}</summary>
+              <details open key={(inlineTag ? 'tag' : config.scope) + currentMoment}>
+                <summary>
+                  {inlineTag
+                    ? '来自正文 [img: ...] 分镜指令（已自动挂载世界观与防换脸锚点）'
+                    : noSource
+                      ? '取景原文'
+                      : CINEMA_SCOPE_META[config.scope].detail}
+                </summary>
                 <blockquote data-testid="cinema-source-excerpt">
                   {promptData.sourceExcerpt || '本幕没有可取景的可见正文。'}
                 </blockquote>
               </details>
             </div>
           )}
-          <CameraSelectors config={config} onChange={onConfig} portrait={!!person} />
+
+          {(activeWorldLabel || activeAppliedNames.length > 0) && (
+            <div className="ub-img-tag-anchors" data-testid="cinema-consistency-badges">
+              {activeWorldLabel && <span className="ub-7c-pill">世界观：{activeWorldLabel}</span>}
+              {activeAppliedNames.map((n) => (
+                <span key={n} className="ub-7c-pill">
+                  防换脸锁定：{n}
+                </span>
+              ))}
+              {activeAdaptedNames.map((n) => (
+                <span key={n} className="ub-7c-pill is-warm">
+                  装束随剧情：{n}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="ub-7c-stack" style={{ gap: 6 }}>
+            <span className="ub-7c-kicker">画风预设（{activeStylePreset.name}）</span>
+            <div className="ub-7c-style-strip" role="group" aria-label="画风预设快选">
+              {stylePresets.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className="ub-7c-style-chip"
+                  data-testid={`shoot-style-chip-${preset.id}`}
+                  aria-pressed={selectedStyleId === preset.id}
+                  disabled={busy}
+                  onClick={() => {
+                    tactile.select();
+                    setSelectedStyleId(preset.id);
+                  }}
+                >
+                  <span
+                    className="ub-7c-swatch-dot"
+                    style={{
+                      background: `linear-gradient(135deg, ${preset.swatch[0]}, ${preset.swatch[1]})`,
+                    }}
+                    aria-hidden="true"
+                  />
+                  {preset.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <CameraSelectors config={config} onChange={onConfig} portrait={!!person || !!inlineTag} />
           {!person && !!config.locations?.length && (
             <label>
               场景地点

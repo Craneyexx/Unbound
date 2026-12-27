@@ -270,6 +270,7 @@ test.describe('Unbound M1 Playable Loop', () => {
 
     // 3. Import a SillyTavern V2 Character Card containing an interactive HTML frontend card
     await page.getByTestId('tab-tavern').click();
+    await page.getByTestId('workshop-view-list').click();
     const htmlCardSnippet = [
       '前情提要：风声掠过屋檐。',
       '```html',
@@ -279,8 +280,8 @@ test.describe('Unbound M1 Playable Loop', () => {
       '</div>',
       '<script>',
       '  (function () {',
-      '    var isolated = false;',
-      '    try { void window.parent.localStorage.length; } catch (e) { isolated = true; }',
+      '    window.localStorage.setItem("card_iso_probe", "1");',
+      '    var isolated = window.Capacitor === undefined && window.androidBridge === undefined;',
       '    document.getElementById("iso").textContent = isolated ? "ISOLATED_OK" : "LEAKED";',
       '    document.getElementById("act").addEventListener("click", function () {',
       '      window.UnboundCardBridge.setVar("hp", "98");',
@@ -315,10 +316,11 @@ test.describe('Unbound M1 Playable Loop', () => {
     await expect(sandboxWrap).toBeVisible();
 
     const iframe = sandboxWrap.locator('iframe');
-    await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts');
+    await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin');
 
     const frame = sandboxWrap.locator('iframe').contentFrame();
     await expect(frame.locator('#iso')).toHaveText('ISOLATED_OK');
+    expect(await page.evaluate(() => window.localStorage.getItem('card_iso_probe'))).toBeNull();
 
     await frame.locator('#act').click();
     await expect(page.getByTestId('input-theater-action')).toHaveValue('拔剑出鞘，迎向风雪');

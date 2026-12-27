@@ -30,8 +30,8 @@
    - Windows 开发态走 Vite 本地同源代理中间件 `/__dev_proxy` 原样透传字节流。
 4. **原生存储与密钥隔离**：
    - 书库元数据、会话树、变量、记忆索引存原生 SQLite；大文件与压缩画廊图存原生私有 `Directory.Data`。
-   - API Key 仅存原生安全存储（iOS Keychain / Android KeyStore），**严禁写入 `localStorage` 或明文导出归档**。
-   - 第三方酒馆前端 HTML/JS 卡片必须运行在受限 `sandbox` iframe 中，仅通过白名单 `postMessage` 桥与宿主通信，**严禁访问主应用存储、文件系统或 API Key**。
+   - API Key 仅存原生安全存储（iOS Keychain / Android KeyStore）与本机开发态加密代理（`/__dev_vault`），**明文永不进入前端 JS**（`vaultGet` 仅返回不透明引用 `__UB_VAULT_REF__<slot>__`，仅由原生/代理层校对绑定 `allowedOrigin` 一致后自动注入认证头，禁止跨域名发送与改绑域名），**严禁写入 `localStorage` 或明文导出归档**。
+   - 第三方酒馆前端 HTML/JS 卡片与扩展采用与原版酒馆一致的同进程兼容模式（`sandbox="allow-scripts allow-same-origin"`），并默认通过虚拟 `localStorage`/`sessionStorage`/内存 `indexedDB`、`Capacitor`/`androidBridge` 遮蔽与父窗口访问重写防止误改宿主状态。
 
 ---
 

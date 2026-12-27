@@ -60,6 +60,7 @@ test('stage3 clear · narrow and landscape sheets keep the editor visible as the
   await tap('btn-theme-clear');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'clear');
   await tap('tab-tavern');
+  await tap('workshop-view-list');
   await expect(page.getByText('还没有角色卡')).toBeVisible();
   const folder =
     'artifacts/stage3/' + (process.env.STAGE3_RUN || 'browser') + '/' + browserName + '-compact';

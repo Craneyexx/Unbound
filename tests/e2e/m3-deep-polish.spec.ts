@@ -97,7 +97,16 @@ test.describe('M3 Deep Polish — Reader Depth, Tabbed Drawer & Multi-Cast Group
         const body = route.request().postDataJSON() as {
           messages?: Array<{ role: string; content: string }>;
         };
-        capturedPromptText = (body.messages ?? []).map((m) => m.content).join('\n');
+        const text = (body.messages ?? []).map((m) => m.content).join('\n');
+        if (text.includes('统一幕后场记总管')) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'text/event-stream; charset=utf-8',
+            body: `data: ${JSON.stringify({ choices: [{ delta: { content: '{"dialogueSpeakers":{}}' }, finish_reason: null }] })}\n\ndata: [DONE]\n\n`,
+          });
+          return;
+        }
+        capturedPromptText = text;
         const sse = [
           `data: ${JSON.stringify({ choices: [{ delta: { content: '陆九渊合上账簿，轻叹道：“此事不可操之过急。”' }, finish_reason: null }] })}\n\n`,
           'data: [DONE]\n\n',
@@ -116,7 +125,7 @@ test.describe('M3 Deep Polish — Reader Depth, Tabbed Drawer & Multi-Cast Group
 
     // Configure mock model profile in Settings
     await page.getByTestId('tab-settings').click();
-    await page.getByTestId('settings-routes').click();
+    await page.getByTestId('settings-go-workshop-compass').click();
     await page.getByTestId('route-add').click();
     await page.getByTestId('input-endpoint-url').fill('https://mock.unbound.test/v1');
     await page.getByTestId('input-model-name').fill('mock-group-model');
@@ -135,6 +144,7 @@ test.describe('M3 Deep Polish — Reader Depth, Tabbed Drawer & Multi-Cast Group
     await expect(page.getByTestId('cast-dossier-section')).toHaveCount(0);
     await expect(page.getByTestId('session-vars-section')).toBeVisible();
 
+    await page.getByTestId('btn-toggle-var-editor').click();
     await page.getByTestId('input-var-key').fill('weather');
     await page.getByTestId('input-var-val').fill('夜雨');
     await page.getByTestId('btn-add-var').click();
@@ -170,7 +180,10 @@ test.describe('M3 Deep Polish — Reader Depth, Tabbed Drawer & Multi-Cast Group
     await page.getByTestId('btn-add-cast').click();
     await expect(page.getByTestId('cast-dossier-item')).toHaveCount(2);
 
-    // Close drawer -> verify Group Speaker Strip appears with 2 speakers
+    // Enable Plan A Group Chat Mode explicitly -> verify Group Speaker Strip appears with 2 speakers
+    await page.getByTestId('btn-sheet-back').click();
+    await page.getByTestId('drawer-tab-mode').click();
+    await page.getByTestId('toggle-group-chat-mode').click();
     await page.getByRole('button', { name: '关闭' }).click();
     await expect(page.getByTestId('group-speaker-strip')).toBeVisible();
     await expect(page.getByTestId('speaker-chip')).toHaveCount(2);
@@ -186,9 +199,11 @@ test.describe('M3 Deep Polish — Reader Depth, Tabbed Drawer & Multi-Cast Group
     expect(capturedPromptText).toContain('本轮指定主讲角色：陆九渊');
     expect(capturedPromptText).toContain('灰布长袍');
 
-    // Open Drawer -> 记忆 tab shows WorldBook inspector section cleanly
+    // Open Stage Menu -> jump to standalone Log Center to inspect WorldBook hits
     await page.getByTestId('btn-open-theater-drawer').click();
-    await page.getByTestId('drawer-tab-logs').click();
+    await expect(page.getByTestId('drawer-tab-logs')).toHaveCount(0);
+    await page.getByTestId('btn-menu-open-log-center').click();
+    await expect(page.getByTestId('workshop-compass-logs-host')).toBeVisible();
     await expect(page.getByTestId('worldbook-hits-section')).toBeVisible();
   });
 });

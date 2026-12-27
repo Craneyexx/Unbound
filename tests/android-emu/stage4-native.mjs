@@ -28,7 +28,8 @@ export async function runStage4({cdp,runCase,captureAndroidScreen,shotsDir,lanBa
     assert.ok(batch.input.includes(note));
     assert.ok(telemetry.lastChatPrompt.includes(note));
     assert.equal(telemetry.chatHits,chatHits+1);
+    assert.ok(telemetry.castReviewHits>=1,'expected automatic AI cast review after turn save');
     assert.equal(telemetry.imageHits,imageHits);
-    return views.length+' ADB captures, one vector batch, one authorized chat, no auxiliary charge, cast reload OK';
+    return views.length+' ADB captures, one vector batch, one authorized chat, automatic AI cast review, cast reload OK';
   });
 }

@@ -1,50 +1,91 @@
-import React, { useLayoutEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTheme } from '@app/ThemeProvider.js';
+import {
+  buildTavernBridgeBootstrapScript,
+  rewriteCardParentAccess,
+  type TavernHostRpcRequest,
+  type TavernHostRpcResponse,
+} from '@core/tavern/tavernHostRuntime.js';
 import { tokensToCssVariables } from '@core/theme/tokens.js';
+import { FONTAWESOME_CSS_INLINE } from './offlineVendorAssets.js';
 
 interface SandboxedHtmlCardProps {
   html: string;
   label?: string;
   sessionVars: Record<string, string>;
+  charName?: string;
+  userName?: string;
+  currentDraft?: string;
+  allowExternalCdn?: boolean;
+  extensionSettings?: Record<string, unknown>;
+  initialLocalStorage?: Record<string, string>;
   onSuggestDraft?: (text: string) => void;
+  onReplaceDraft?: (text: string) => void;
+  onSendDirect?: (text: string) => void;
+  onSaveExtensionSettings?: (next: Record<string, unknown>) => void;
   onSetSessionVar?: (key: string, value: string) => void;
+  /** Optional host RPC bridge forwarding TavernHelper / triggerSlash / toastr calls. */
+  hostBridge?: (req: TavernHostRpcRequest) => Promise<TavernHostRpcResponse>;
 }
 
 const MAX_SAFE_CARD_HEIGHT_PX = 16384;
-const SANDBOX_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:;";
+// Stage 7E Section 1.5: SillyTavern-compatible same-process rendering (`allow-scripts allow-same-origin`).
+// Plaintext API Keys NEVER enter WebView/browser JS — UnboundBridge (Keychain/KeyStore) and Vite
+// dev proxy inject secrets natively with strict origin binding. Virtualized storage, shadowed
+// native bridge globals, and parent rewriting prevent accidental interference with host state.
+const SANDBOX_CSP_OPEN =
+  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: data: blob:; style-src 'unsafe-inline' https: data: blob:; img-src https: http: data: blob:; font-src https: data: blob:; media-src https: data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none';";
+const SANDBOX_CSP_LOCAL =
+  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none';";
 
-/**
- * Security boundary:
- * - Uses `sandbox="allow-scripts"` WITHOUT `allow-same-origin`, `allow-top-navigation`,
- *   or `allow-popups`. Card scripts receive an opaque null origin and physically cannot
- *   access main-app localStorage, IndexedDB, Filesystem, Capacitor plugins, or API Keys.
- * - Injects strict CSP blocking all external network egress (fetch/XHR/img/form) and sets
- *   `referrerPolicy="no-referrer"`.
- * - Communicates solely via a strict whitelisted `postMessage` channel (`resize`, `draft`, `setvar`).
- */
 export const SandboxedHtmlCard: React.FC<SandboxedHtmlCardProps> = ({
   html,
   label = '交互前端卡片（沙盒隔离）',
   sessionVars,
+  charName,
+  userName,
+  currentDraft = '',
+  allowExternalCdn = true,
+  extensionSettings,
+  initialLocalStorage,
   onSuggestDraft,
+  onReplaceDraft,
+  onSendDirect,
+  onSaveExtensionSettings,
   onSetSessionVar,
+  hostBridge,
 }) => {
   const cardId = useId();
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [height, setHeight] = useState(180);
   const { tokens } = useTheme();
 
-  // Snapshot initial theme tokens so switching themes updates CSS variables over
-  // MessageChannel instead of tearing down and resetting card interactive state.
+  // Snapshot initial tokens/names so switching themes updates CSS vars over MessageChannel
+  // instead of tearing down and resetting card interactive state.
   const initialTokensRef = useRef(tokens);
+  const initialCharRef = useRef(charName);
+  const initialUserRef = useRef(userName);
+  const initialDraftRef = useRef(currentDraft);
+  const initialExtRef = useRef(extensionSettings);
+  const initialLsRef = useRef(initialLocalStorage);
   const latestVars = useRef(sessionVars);
   const latestTokens = useRef(tokens);
+  const latestDraftRef = useRef(currentDraft);
+  latestDraftRef.current = currentDraft;
   const channel = useRef<MessagePort | null>(null);
   const pendingVarsRef = useRef<Map<string, string>>(new Map());
   const flushTimerRef = useRef<number | null>(null);
   const onSetSessionVarRef = useRef(onSetSessionVar);
   onSetSessionVarRef.current = onSetSessionVar;
+  const onReplaceDraftRef = useRef(onReplaceDraft);
+  onReplaceDraftRef.current = onReplaceDraft;
+  const onSendDirectRef = useRef(onSendDirect);
+  onSendDirectRef.current = onSendDirect;
+  const onSaveExtRef = useRef(onSaveExtensionSettings);
+  onSaveExtRef.current = onSaveExtensionSettings;
+  const hostBridgeRef = useRef(hostBridge);
+  hostBridgeRef.current = hostBridge;
 
   const flushPendingVars = () => {
     if (flushTimerRef.current !== null) {
@@ -73,6 +114,30 @@ export const SandboxedHtmlCard: React.FC<SandboxedHtmlCardProps> = ({
     });
   }, [tokens]);
 
+  useLayoutEffect(() => {
+    channel.current?.postMessage({
+      type: 'unbound:draft-sync',
+      text: currentDraft,
+    });
+  }, [currentDraft]);
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap || typeof ResizeObserver === 'undefined') return;
+    let lastWidth = Math.round(wrap.getBoundingClientRect().width);
+    const ro = new ResizeObserver((entries) => {
+      const nextWidth = Math.round(
+        entries[0]?.contentRect?.width ?? wrap.getBoundingClientRect().width,
+      );
+      if (Math.abs(nextWidth - lastWidth) >= 1) {
+        lastWidth = nextWidth;
+        channel.current?.postMessage({ type: 'unbound:remeasure' });
+      }
+    });
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, []);
+
   useLayoutEffect(
     () => () => {
       flushPendingVars();
@@ -99,6 +164,7 @@ export const SandboxedHtmlCard: React.FC<SandboxedHtmlCardProps> = ({
             cssVars: tokensToCssVariables(latestTokens.current),
             colorScheme: latestTokens.current.colorScheme,
           });
+          port.postMessage({ type: 'unbound:draft-sync', text: latestDraftRef.current });
         }
         const nextH = Number(data.height);
         if (Number.isFinite(nextH) && nextH >= 48) {
@@ -107,6 +173,21 @@ export const SandboxedHtmlCard: React.FC<SandboxedHtmlCardProps> = ({
         }
       } else if (data.type === 'unbound:draft' && typeof data.text === 'string') {
         onSuggestDraft?.(data.text);
+      } else if (data.type === 'unbound:set-draft' && typeof data.text === 'string') {
+        if (onReplaceDraftRef.current) onReplaceDraftRef.current(data.text);
+        else onSuggestDraft?.(data.text);
+      } else if (data.type === 'unbound:send-draft' && typeof data.text === 'string') {
+        const trimmed = data.text.trim();
+        if (trimmed) {
+          if (onSendDirectRef.current) onSendDirectRef.current(trimmed);
+          else onSuggestDraft?.(trimmed);
+        }
+      } else if (
+        data.type === 'unbound:save-ext-settings' &&
+        data.extensionSettings &&
+        typeof data.extensionSettings === 'object'
+      ) {
+        onSaveExtRef.current?.(data.extensionSettings as Record<string, unknown>);
       } else if (
         data.type === 'unbound:setvar' &&
         typeof data.key === 'string' &&
@@ -118,6 +199,38 @@ export const SandboxedHtmlCard: React.FC<SandboxedHtmlCardProps> = ({
           if (flushTimerRef.current === null) {
             flushTimerRef.current = window.setTimeout(flushPendingVars, 32);
           }
+        }
+      } else if (data.type === 'unbound:rpc' && typeof data.method === 'string') {
+        const reqId = typeof data.reqId === 'string' ? data.reqId : '';
+        const req: TavernHostRpcRequest = {
+          reqId,
+          method: data.method,
+          args: Array.isArray(data.args) ? data.args : [],
+          scriptId: typeof data.scriptId === 'string' ? data.scriptId : cardId,
+        };
+        const bridge = hostBridgeRef.current;
+        if (bridge) {
+          void bridge(req).then((reply) => {
+            if (reqId) {
+              channel.current?.postMessage({ type: 'unbound:rpc-reply', ...reply });
+            }
+          });
+        } else if (req.method === 'triggerSlash' && typeof req.args[0] === 'string') {
+          if (reqId) {
+            channel.current?.postMessage({
+              type: 'unbound:rpc-reply',
+              reqId,
+              ok: true,
+              result: '',
+            });
+          }
+        } else if (reqId) {
+          channel.current?.postMessage({
+            type: 'unbound:rpc-reply',
+            reqId,
+            ok: true,
+            result: undefined,
+          });
         }
       }
     };
@@ -131,109 +244,69 @@ export const SandboxedHtmlCard: React.FC<SandboxedHtmlCardProps> = ({
     const cssVars = Object.entries(tokensToCssVariables(initTokens))
       .map(([k, v]) => `${k}: ${v};`)
       .join(' ');
-    const safeVarsJson = JSON.stringify(JSON.stringify(latestVars.current)).replace(
-      /</g,
-      '\\u003c',
-    );
-    const safeCardId = JSON.stringify(cardId);
+    const safeHtml = rewriteCardParentAccess(html);
+    const bootstrapJs = buildTavernBridgeBootstrapScript({
+      cardId,
+      initialVars: latestVars.current,
+      initialLocalStorage: initialLsRef.current ?? {},
+      initialExtensionSettings: initialExtRef.current ?? {},
+      initialDraft: initialDraftRef.current,
+      initialColorScheme: initTokens.colorScheme,
+      virtualParentBridge: true,
+      maxSafeHeightPx: MAX_SAFE_CARD_HEIGHT_PX,
+      charName: initialCharRef.current,
+      userName: initialUserRef.current,
+    });
+
+    const hasViewportMeta = /<meta\s[^>]*name\s*=\s*["']viewport["']/i.test(safeHtml);
+    const viewportMeta = hasViewportMeta
+      ? ''
+      : '<meta name="viewport" content="width=device-width, initial-scale=1.0" />\n';
+
+    const needsFontAwesome = /\bfa(?:s|r|b|l|d|t|k|-[a-z0-9])/i.test(safeHtml);
+    const faStyleTag = needsFontAwesome ? `<style>${FONTAWESOME_CSS_INLINE}</style>\n` : '';
 
     const bridgeBootstrap = `
-<meta http-equiv="Content-Security-Policy" content="${SANDBOX_CSP}" />
-<style>
+${viewportMeta}<meta http-equiv="Content-Security-Policy" content="${allowExternalCdn ? SANDBOX_CSP_OPEN : SANDBOX_CSP_LOCAL}" />
+${faStyleTag}<style>
   :root { ${cssVars} color-scheme: ${initTokens.colorScheme}; }
   html, body {
     margin: 0;
     padding: 0;
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    min-height: 0;
     background: transparent;
     color: var(--ub-text-primary);
     font-family: var(--ub-font-ui);
     box-sizing: border-box;
-    overflow-x: hidden;
+    overflow: hidden;
   }
   #__ub_card_root {
     display: flow-root;
-    padding: 10px;
+    padding: 0;
     box-sizing: border-box;
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     height: auto;
   }
 </style>
 <script>
-(function() {
-  var CARD_ID = ${safeCardId};
-  var VARS = JSON.parse(${safeVarsJson});
-  var updates = new MessageChannel();
-  updates.port1.onmessage = function(event) {
-    var msg = event.data;
-    if (!msg || typeof msg !== 'object') return;
-    if (msg.type === 'unbound:theme' && msg.cssVars) {
-      var rootStyle = document.documentElement.style;
-      var entries = Object.entries(msg.cssVars);
-      for (var i = 0; i < entries.length; i++) {
-        rootStyle.setProperty(entries[i][0], entries[i][1]);
-      }
-      if (msg.colorScheme) rootStyle.colorScheme = msg.colorScheme;
-      return;
-    }
-    if (msg.type === 'unbound:vars' && msg.vars) {
-      VARS = msg.vars;
-      return;
-    }
-    VARS = msg;
-  };
-  window.parent.postMessage({ type: 'unbound:resize', cardId: CARD_ID }, '*', [updates.port2]);
-  var lastPostedH = 0;
-  function measureRootHeight() {
-    var root = document.getElementById('__ub_card_root');
-    if (root) {
-      return Math.ceil(root.getBoundingClientRect().height);
-    }
-    if (!document.body) return 0;
-    var maxBottom = 0;
-    var kids = document.body.children;
-    for (var i = 0; i < kids.length; i++) {
-      var rect = kids[i].getBoundingClientRect();
-      if (rect.bottom > maxBottom) maxBottom = rect.bottom;
-    }
-    return Math.ceil(maxBottom || document.body.getBoundingClientRect().height);
-  }
-  function postHeight() {
-    var h = Math.min(${MAX_SAFE_CARD_HEIGHT_PX}, Math.max(48, measureRootHeight()));
-    if (h > 0 && Math.abs(h - lastPostedH) >= 1) {
-      lastPostedH = h;
-      window.parent.postMessage({ type: 'unbound:resize', cardId: CARD_ID, height: h }, '*');
-    }
-  }
-  window.UnboundCardBridge = Object.freeze({
-    getVars: function() { return Object.fromEntries(Object.entries(VARS)); },
-    getVar: function(k) { return Object.prototype.hasOwnProperty.call(VARS, k) ? VARS[k] : ''; },
-    setVar: function(key, value) {
-      Object.defineProperty(VARS, String(key), {value:String(value), writable:true, enumerable:true, configurable:true});
-      window.parent.postMessage({ type: 'unbound:setvar', cardId: CARD_ID, key: String(key), value: String(value) }, '*');
-    },
-    suggestAction: function(text) {
-      window.parent.postMessage({ type: 'unbound:draft', cardId: CARD_ID, text: String(text) }, '*');
-    }
-  });
-  function bindObserver() {
-    postHeight();
-    if (typeof ResizeObserver !== 'undefined') {
-      var target = document.getElementById('__ub_card_root') || document.body;
-      if (target) new ResizeObserver(postHeight).observe(target);
-    }
-  }
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bindObserver, { once: true });
-  } else {
-    bindObserver();
-  }
-  window.addEventListener('load', postHeight);
-  setTimeout(postHeight, 60);
-})();
+${bootstrapJs}
 </script>`;
 
-    if (/<head[^>]*>/i.test(html)) {
-      let wrapped = html.replace(/<head[^>]*>/i, (m) => `${m}\n${bridgeBootstrap}`);
+    const tailGuard =
+      '<style id="__ub_card_tail_guard">html, body { height: auto; min-height: 0; overflow: hidden; }</style>';
+
+    if (/<head[^>]*>/i.test(safeHtml)) {
+      let wrapped = safeHtml.replace(/<head[^>]*>/i, (m) => `${m}\n${bridgeBootstrap}`);
+      if (/<\/head>/i.test(wrapped)) {
+        wrapped = wrapped.replace(/<\/head>/i, `${tailGuard}\n</head>`);
+      } else {
+        wrapped += tailGuard;
+      }
       if (/<body[^>]*>/i.test(wrapped) && /<\/body>/i.test(wrapped)) {
         wrapped = wrapped
           .replace(/<body([^>]*)>/i, '<body$1><div id="__ub_card_root">')
@@ -241,23 +314,25 @@ export const SandboxedHtmlCard: React.FC<SandboxedHtmlCardProps> = ({
       }
       return wrapped;
     }
-    return `<!doctype html><html><head><meta charset="utf-8" />${bridgeBootstrap}</head><body><div id="__ub_card_root">${html}</div></body></html>`;
-  }, [cardId, html]);
+    return `<!doctype html><html><head><meta charset="utf-8" />${bridgeBootstrap}${tailGuard}</head><body><div id="__ub_card_root">${safeHtml}</div></body></html>`;
+  }, [allowExternalCdn, cardId, html]);
 
   return (
-    <div className="ub-sandbox-wrap" data-testid="sandboxed-html-card">
-      <div className="ub-sandbox-header">
-        <span>{label}</span>
-        <span className="ub-mono">sandbox=&quot;allow-scripts&quot; · 零宿主权限</span>
-      </div>
+    <div
+      ref={wrapRef}
+      className="ub-sandbox-wrap"
+      data-testid="sandboxed-html-card"
+    >
       <iframe
         ref={iframeRef}
         title={label}
-        sandbox="allow-scripts"
+        sandbox="allow-scripts allow-same-origin"
         referrerPolicy="no-referrer"
         srcDoc={srcDoc}
         style={{
           width: '100%',
+          maxWidth: '100%',
+          minWidth: 0,
           height: `${height}px`,
           border: 'none',
           display: 'block',

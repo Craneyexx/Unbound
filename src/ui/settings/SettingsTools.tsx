@@ -5,6 +5,11 @@ import { useSheetDragDismiss } from '@ui/components/primitives/index.js';
 
 const strokes = {
   appearance: 'M4 20q3-1 2-4a3 3 0 1 1 5 3q-2 3-7 1ZM9 14l9-11q3-2 3 2l-9 11',
+  'reading-craft': 'M3 5q4-2 9 1 5-3 9-1v14q-4-2-9 0-5-2-9 0ZM12 6v13',
+  'vault-archive': 'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+  diagnostics: 'M4 3v11m0 4v3M12 3v4m0 4v10M20 3v9m0 4v5M2 16a2 2 0 1 0 4 0a2 2 0 0 0-4 0M10 9a2 2 0 1 0 4 0a2 2 0 0 0-4 0M18 14a2 2 0 1 0 4 0a2 2 0 0 0-4 0',
+  hourglass: 'M6 3h12M6 21h12M7.5 3v3.2a4.5 4.5 0 0 0 1.8 3.6L12 12l2.7-2.2a4.5 4.5 0 0 0 1.8-3.6V3M7.5 21v-3.2a4.5 4.5 0 0 1 1.8-3.6L12 12l2.7 2.2a4.5 4.5 0 0 1 1.8 3.6V21',
+  compass: 'M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17ZM15.8 8.2 13.7 13.7 8.2 15.8 10.3 10.3Z',
   routes: 'M6 8v8M6 14q0-4 5-4h4q3 0 3-2M3 5a3 3 0 1 0 6 0a3 3 0 0 0-6 0M15 5a3 3 0 1 0 6 0a3 3 0 0 0-6 0M3 19a3 3 0 1 0 6 0a3 3 0 0 0-6 0',
   'text-params': 'M4 6h16M4 12h10M4 18h14M17 10v4m-2-2h4',
   cinema: 'M3 7h18v12H3ZM7 7l2-3h6l2 3M12 10.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5',

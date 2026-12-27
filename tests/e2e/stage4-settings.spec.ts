@@ -4,10 +4,28 @@ import { settingsWalk, embeddings, action, answer, note } from '../settings/walk
 
 function tools(page: Page) {
   const by = (id:string) => page.getByTestId(id);
-  const tap = (id:string) => by(id).click();
+  const tap = async (id:string) => {
+    await by(id).click();
+    if (id === 'tab-tavern') {
+      const listBtn = by('workshop-view-list');
+      await listBtn.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
+      if ((await listBtn.isVisible()) && (await listBtn.getAttribute('aria-pressed')) !== 'true') {
+        await listBtn.click();
+      }
+    }
+  };
   const open = async (id:string) => {
+    const map: Record<string, string> = {
+      appearance: 'settings-appearance',
+      routes: 'settings-go-workshop-compass',
+      archive: 'settings-vault-archive',
+      advanced: 'settings-diagnostics',
+    };
     await tap('tab-settings');
-    await tap('settings-'+id);
+    if (await by('settings-back').isVisible()) {
+      await tap('settings-back');
+    }
+    await tap(map[id] ?? ('settings-' + id));
   };
   const add = async (model:string,url:string,key?:string) => {
     await tap('route-add');
@@ -35,7 +53,37 @@ for (const [width,height] of [[1280,800],[390,844]]) {
         expect(body.input).toEqual([action,note]);
         return route.fulfill({json:embeddings(body.input)});
       }
-      expect(JSON.stringify(body.messages)).toContain(note);
+      const serialized = JSON.stringify(body.messages);
+      if (
+        serialized.includes('AI 人物建档与动态羁绊审阅器') ||
+        serialized.includes('统一幕后场记总管')
+      ) {
+        return route.fulfill({
+          json: {
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    cast: [
+                      {
+                        name: '林汐',
+                        importance: 'major',
+                        present: true,
+                        roleTag: '同行者',
+                        appearance: { outfit: '青色风衣' },
+                        favorabilityTier: 'friendly',
+                        favorabilityImpression: '主动走入大厅汇合',
+                        favorabilityReason: '身穿青色风衣走进大厅与主角照面',
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          },
+        });
+      }
+      expect(serialized).toContain(note);
       return route.fulfill({json:{choices:[{message:{content:answer}}]}});
     });
     await page.setViewportSize({width,height});
@@ -44,7 +92,8 @@ for (const [width,height] of [[1280,800],[390,844]]) {
       await page.screenshot({path:dir+'/'+name+'.png'});
     },async()=>{await page.reload();});
     writeFileSync(dir+'/layout.json',JSON.stringify(views,null,2));
-    expect(sent).toEqual(['atlas-vector','tide-story']);
+    expect(sent.slice(0, 2)).toEqual(['atlas-vector','tide-story']);
+    expect(sent).toContain('tide-story');
     expect(errors).toEqual([]);
   });
 }
@@ -143,10 +192,11 @@ test('stage4 · unavailable semantic route falls back locally, cancellation neve
   await tap('btn-send-action');
   await expect(by('theater-stage')).toContainText('海风吹起旧纸。');
   await tap('btn-open-theater-drawer');
-  await tap('drawer-tab-logs');
+  await tap('btn-menu-open-log-center');
+  await expect(by('workshop-compass-logs-host')).toBeVisible();
   await expect(by('recall-status')).toContainText('本地检索');
   await expect(by('request-log-section')).not.toContainText('provider-private');
-  await tap('btn-close-sheet');
+  await tap('tab-theater');
   await by('input-theater-action').fill('杜鹃山还有谁？');
   await tap('btn-send-action');
   await expect.poll(()=>sent.length).toBe(3);

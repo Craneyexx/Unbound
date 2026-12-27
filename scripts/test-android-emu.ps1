@@ -6,7 +6,8 @@ param(
   [switch]$KeepRunning,
   # A CPU-only AVD can use -GpuMode software. On this workstation auto still
   # picks SwiftShader for the headless window and blocks the native UI at startup.
-  [ValidatePattern('^[a-zA-Z0-9_]+$')][string]$GpuMode = 'host'
+  [ValidatePattern('^[a-zA-Z0-9_]+$')][string]$GpuMode = 'host',
+  [string[]]$ExtraArgs = @()
 )
 
 # PowerShell 5.1 treats native stderr banners (like adb daemon startup) as errors under 'Stop'
@@ -140,7 +141,7 @@ try {
   $forwardCreated = $true
 
   Write-Output '--- Running Android 12 True-Native E2E Suite ---'
-  & $node $runner --adb $adb --serial $serial --shots $ShotsDir --cdp-port $CdpPort
+  & $node $runner --adb $adb --serial $serial --shots $ShotsDir --cdp-port $CdpPort @ExtraArgs
   $nodeExit = $LASTEXITCODE
 
   Write-Output '--- Checking Android Logcat for Fatal / UnboundBridge Crashes ---'

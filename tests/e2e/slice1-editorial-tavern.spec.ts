@@ -15,6 +15,7 @@ test.describe('Unbound Slice 1: Soft Editorial UI & Tavern UX', () => {
 
     // 1. In Tavern Hub: expand built-in preset, toggle a prompt entry, and add a Quick Reply
     await page.getByTestId('tab-tavern').click();
+    await page.getByTestId('workshop-view-list').click();
     await page.getByTestId('workshop-preset').click();
     await page.getByTestId('btn-expand-preset-unbound-default-preset').click();
     await expect(page.getByTestId('preset-prompt-order-list')).toBeVisible();

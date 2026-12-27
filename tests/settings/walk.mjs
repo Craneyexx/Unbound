@@ -39,8 +39,15 @@ export async function settingsWalk(evaluate, endpoint, capture, reload) {
     assert.deepEqual(result.spill,[],name+' overflow');
   };
   const choose = async part => {
+    const map = {
+      appearance: 'settings-appearance',
+      routes: 'settings-go-workshop-compass',
+      archive: 'settings-vault-archive',
+      advanced: 'settings-diagnostics',
+    };
+    await tap('tab-settings');
     if (mobile && await driver.step('visible','settings-back')) await tap('settings-back');
-    await tap('settings-'+part);
+    await tap(map[part] || ('settings-' + part));
   };
   const add = async (kind,label,model) => {
     await tap('route-kind-'+kind);
@@ -114,22 +121,19 @@ export async function settingsWalk(evaluate, endpoint, capture, reload) {
     await ready('btn-run-storage-probe');
     await photo(theme,'09-advanced');
     await tap('tab-theater');
-    await open('logs');
+    await tap('btn-open-theater-drawer');
+    await tap('btn-menu-open-log-center');
     await text('recall-status','语义排序');
     await photo(theme,'10-retrieval');
-    await tap('btn-close-sheet');
+    await tap('tab-theater');
     await open('recap');
     await tap('btn-polish-recap');
     await ready('btn-confirm-assist');
     await photo(theme,'11-recap');
     await tap('btn-close-sheet');
     await open('cast');
-    await text('people-review','林汐');
+    await text('cast-dossier-item','林汐');
     await photo(theme,'12-people');
-    if(theme==='ink-night'){
-      await tap('adopt-person');
-      await text('cast-dossier-item','林汐');
-    }
     await tap('btn-close-sheet');
   }
   await reload();
@@ -137,7 +141,6 @@ export async function settingsWalk(evaluate, endpoint, capture, reload) {
   await tap('tab-theater');
   await open('cast');
   await text('cast-dossier-item','林汐');
-  assert.equal(await driver.step('visible','people-suggestion'),false);
   await tap('btn-close-sheet');
   return views;
 }

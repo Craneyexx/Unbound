@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createStoreZipBytes } from '../../src/core/archive/simpleZip.js';
 import type { BookRecord, CanonHandoff } from '../../src/core/books/bookStore.js';
+import { clickMainTab } from './navHelper.js';
 
 const paragraphs = Array.from({ length: 48 }, (_, i) => {
   const flag = i === 45 ? '【鲸骨银壶】封着【同章远端密信】。' : '';
@@ -86,7 +87,7 @@ async function captureCanonRequests(page: Page) {
   });
   await page.goto('/');
   await page.getByTestId('tab-settings').click();
-  await page.getByTestId('settings-routes').click();
+  await page.getByTestId('settings-go-workshop-compass').click();
   await page.getByTestId('route-add').click();
   await page.getByTestId('input-endpoint-url').fill('https://lighthouse.invalid/v1');
   await page.getByTestId('input-model-name').fill('lighthouse');
@@ -106,8 +107,16 @@ async function checkCanonRequest(page: Page, bodies: string[], count: number) {
   await expect(page.getByTestId('theater-stage')).toContainText('船正在靠岸。');
   expect(bodies).toHaveLength(count);
   const sent = bodies[count - 1];
-  expect.soft(sent.includes('原著防剧透双跳召回'), 'real recall block in request').toBe(true);
-  expect.soft(/同章远端密信|次章密信/.test(sent), 'no future passage in request').toBe(false);
+  const readOnlySection = sent.split('【防穿帮保密红线')[0];
+  expect.soft(sent.includes('【原著已读参考'), 'real recall block in request').toBe(true);
+  expect
+    .soft(/同章远端密信|次章密信/.test(readOnlySection), 'no future passage in read-so-far section')
+    .toBe(false);
+  if (sent.includes('【防穿帮保密红线')) {
+    expect
+      .soft(sent.includes('角色不得未卜先知'), 'guarded backstage carries anti-spoiler rule')
+      .toBe(true);
+  }
 }
 
 async function openReader(page: Page, format: 'txt' | 'epub') {
@@ -137,6 +146,7 @@ async function openReader(page: Page, format: 'txt' | 'epub') {
 async function distillInWorkshop(page: Page, expectPreviousChapter: boolean) {
   const book = await currentBook(page);
   await page.getByTestId('tab-tavern').click();
+  await page.getByTestId('workshop-view-list').click();
   await page.getByTestId('workshop-worldbook').click();
   await page.getByTestId('distill-canon').click();
   await page.getByTestId('distill-select').selectOption(book.id);
@@ -178,7 +188,7 @@ for (const format of ['txt', 'epub'] as const) {
     await page.getByTestId('btn-enter-theater-from-reader').click();
     await checkCanonRequest(page, bodies, 1);
 
-    await page.getByTestId('tab-bookshelf').click();
+    await clickMainTab(page, 'tab-bookshelf');
     await page
       .getByTestId('btn-book-more-' + book.id)
       .first()
@@ -383,14 +393,14 @@ test('stage3 theater · later reading never advances the fixed handoff during di
   await page.getByTestId('btn-toggle-reader-hud').click();
   await page.getByRole('button', { name: '从此处入戏' }).click();
   await expect(page.getByTestId('input-theater-action')).toBeVisible();
-  await page.getByTestId('tab-bookshelf').click();
+  await clickMainTab(page, 'tab-bookshelf');
   await page.getByTestId('btn-open-book').click();
   await page.getByTestId('btn-toggle-reader-hud').click();
   await page.getByTestId('btn-toggle-toc').click();
   await page.getByTestId('reader-toc').getByRole('button', { name: '第二章' }).click();
   await expect.poll(async () => (await currentBook(page)).progress.chapterIndex).toBe(1);
   await page.getByLabel('返回书架').click();
-  await page.getByTestId('tab-theater').click();
+  await clickMainTab(page, 'tab-theater');
   await page.getByTestId('btn-open-theater-drawer').click();
   await page.getByTestId('drawer-tab-bank').click();
   await page.getByTestId('btn-distill-canon-wb').click();

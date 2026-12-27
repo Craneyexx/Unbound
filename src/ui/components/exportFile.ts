@@ -1,8 +1,11 @@
 import { exportCopy, usesNativePicker } from '@adapters/capacitor/exportCopy.js';
+import { isTauriRuntime } from '@adapters/tauri/detect.js';
+import { tauriExportCopy } from '@adapters/tauri/tauriFiles.js';
 
 export async function exportFile(blob: Blob, filename: string): Promise<string> {
   const cleaned = filename.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim();
   const name = cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned : 'unbound-export';
+  if (isTauriRuntime()) return tauriExportCopy(blob, name);
   if (usesNativePicker()) return exportCopy(blob, name);
   const link = document.createElement('a');
   const url = URL.createObjectURL(blob);

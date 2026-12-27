@@ -8,6 +8,8 @@ interface BookCoverArtworkProps {
   coverUrl?: string | null;
   size?: 'sm' | 'md' | 'lg' | 'xl' | 'wall';
   isReading?: boolean;
+  /** Suppresses testId attributes when rendered inside decorative 2.5D shelf fallback to preserve strict 1:1 book-cover-img counts. */
+  disableTestId?: boolean;
 }
 
 interface HardcoverCloth {
@@ -100,6 +102,7 @@ export const BookCoverArtwork: React.FC<BookCoverArtworkProps> = ({
   coverUrl,
   size = 'md',
   isReading = false,
+  disableTestId = false,
 }) => {
   const [imgFailed, setImgFailed] = React.useState(false);
   React.useEffect(() => {
@@ -141,8 +144,8 @@ export const BookCoverArtwork: React.FC<BookCoverArtworkProps> = ({
               src={effectiveCoverUrl}
               alt={title}
               className="ub-cover-img"
-              data-testid="book-cover-img"
-              loading="lazy"
+              data-testid={disableTestId ? undefined : 'book-cover-img'}
+              decoding="async"
               onError={() => setImgFailed(true)}
             />
           ) : (
@@ -192,7 +195,10 @@ export const BookCoverArtwork: React.FC<BookCoverArtworkProps> = ({
         </div>
 
         {isReading && (
-          <span className="ub-cover-bookmark-ribbon" data-testid="book-reading-ribbon" />
+          <span
+            className="ub-cover-bookmark-ribbon"
+            data-testid={disableTestId ? undefined : 'book-reading-ribbon'}
+          />
         )}
       </div>
     </div>

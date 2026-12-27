@@ -50,7 +50,14 @@ export async function runLargeBooks({ cdp, runCase, captureAndroidScreen, shotsD
         return;
       }
     }
-    throw new Error('App not ready after reload in large-book stress test');
+    const diag = await cdp
+      .evalJs(
+        'JSON.stringify({sameOrigin:performance.timeOrigin===' +
+          previous +
+          ',hasTab:!!document.querySelector("[data-testid=tab-bookshelf]"),text:(document.body?.innerText||"").slice(0,160)})',
+      )
+      .catch((e) => String(e));
+    throw new Error('App not ready after reload in large-book stress test: ' + diag);
   };
 
   for (const [caseNum, format, label] of [

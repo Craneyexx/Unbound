@@ -14,6 +14,127 @@ export type StoryWorldMotif =
 
 export type StoryReadingDensity = 'compact' | 'comfortable' | 'relaxed';
 
+export type StoryDialogueStyle = 'script' | 'editorial' | 'plain';
+
+export type StoryFontPreset = 'serif' | 'fangsong' | 'sans';
+
+export type ProseParagraphKind =
+  | 'scene-divider'
+  | 'list-or-heading'
+  | 'dialogue-lead'
+  | 'short-beat'
+  | 'narrative';
+
+export interface TheaterTypographyPrefs {
+  fontSizePx: number;
+  firstLineIndent: boolean;
+  justifyProse: boolean;
+  paperSheet: boolean;
+  dialogueStyle: StoryDialogueStyle;
+  fontPreset: StoryFontPreset;
+  aiSpeakerAttribution: boolean;
+}
+
+export const DEFAULT_THEATER_TYPOGRAPHY_PREFS: TheaterTypographyPrefs = {
+  fontSizePx: 17.5,
+  firstLineIndent: true,
+  justifyProse: true,
+  paperSheet: true,
+  dialogueStyle: 'script',
+  fontPreset: 'serif',
+  aiSpeakerAttribution: true,
+};
+
+export const STORY_DIALOGUE_STYLE_META: Record<StoryDialogueStyle, { label: string }> = {
+  script: { label: '台本分块' },
+  editorial: { label: '精装书页' },
+  plain: { label: '原生平铺' },
+};
+
+export const STORY_FONT_PRESET_META: Record<StoryFontPreset, { label: string }> = {
+  serif: { label: '文学宋体' },
+  fangsong: { label: '书卷仿宋' },
+  sans: { label: '清朗无衬线' },
+};
+
+export function normalizeTheaterTypographyPrefs(raw: unknown): TheaterTypographyPrefs {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_THEATER_TYPOGRAPHY_PREFS };
+  const obj = raw as Record<string, unknown>;
+  const rawSize = typeof obj.fontSizePx === 'number' && Number.isFinite(obj.fontSizePx)
+    ? obj.fontSizePx
+    : DEFAULT_THEATER_TYPOGRAPHY_PREFS.fontSizePx;
+  const clampedSize = Math.round(Math.min(22, Math.max(15, rawSize)) * 2) / 2;
+  const dialogueStyle: StoryDialogueStyle =
+    obj.dialogueStyle === 'script' || obj.dialogueStyle === 'stage'
+      ? 'script'
+      : obj.dialogueStyle === 'editorial' || obj.dialogueStyle === 'plain'
+        ? obj.dialogueStyle
+        : DEFAULT_THEATER_TYPOGRAPHY_PREFS.dialogueStyle;
+  const fontPreset: StoryFontPreset =
+    obj.fontPreset === 'serif' || obj.fontPreset === 'fangsong' || obj.fontPreset === 'sans'
+      ? obj.fontPreset
+      : DEFAULT_THEATER_TYPOGRAPHY_PREFS.fontPreset;
+  return {
+    fontSizePx: clampedSize,
+    firstLineIndent: typeof obj.firstLineIndent === 'boolean'
+      ? obj.firstLineIndent
+      : DEFAULT_THEATER_TYPOGRAPHY_PREFS.firstLineIndent,
+    justifyProse: typeof obj.justifyProse === 'boolean'
+      ? obj.justifyProse
+      : DEFAULT_THEATER_TYPOGRAPHY_PREFS.justifyProse,
+    paperSheet: typeof obj.paperSheet === 'boolean'
+      ? obj.paperSheet
+      : DEFAULT_THEATER_TYPOGRAPHY_PREFS.paperSheet,
+    dialogueStyle,
+    fontPreset,
+    aiSpeakerAttribution:
+      typeof obj.aiSpeakerAttribution === 'boolean'
+        ? obj.aiSpeakerAttribution
+        : DEFAULT_THEATER_TYPOGRAPHY_PREFS.aiSpeakerAttribution,
+  };
+}
+
+export function resolveTheaterFontFamily(
+  preset: StoryFontPreset,
+  fallbackReadingFont: string,
+  fallbackUiFont?: string,
+): string {
+  switch (preset) {
+    case 'fangsong':
+      return '"FangSong", "STFangsong", "Zhuque Fangsong", "Noto Serif SC Variable", "Songti SC", serif';
+    case 'sans':
+      return (
+        fallbackUiFont ||
+        '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif'
+      );
+    case 'serif':
+    default:
+      return fallbackReadingFont;
+  }
+}
+
+const SCENE_DIVIDER_RE = /^[-—–_=*~·•✦✧◇◈◆❖\s]{3,}$/;
+const LIST_OR_HEADING_RE = /^(?:[-*•·▪▸►]\s+|\d{1,3}[.、）)]\s+|#{1,6}\s+|【[^】]{1,24}】[:：])/;
+const DIALOGUE_LEAD_RE = /^[“「『"]/;
+
+export function classifyProseParagraph(rawText: string): ProseParagraphKind {
+  const trimmed = rawText.trim();
+  if (!trimmed) return 'narrative';
+  if (SCENE_DIVIDER_RE.test(trimmed) && /[-—–_=*~·•✦✧◇◈◆❖]/.test(trimmed)) {
+    return 'scene-divider';
+  }
+  if (LIST_OR_HEADING_RE.test(trimmed)) {
+    return 'list-or-heading';
+  }
+  if (DIALOGUE_LEAD_RE.test(trimmed)) {
+    return 'dialogue-lead';
+  }
+  if (!trimmed.includes('\n') && trimmed.length <= 24 && !/[“”「」『』"]/.test(trimmed)) {
+    return 'short-beat';
+  }
+  return 'narrative';
+}
+
 export interface StoryWorldPalette {
   motif: StoryWorldMotif;
   label: string;
@@ -93,7 +214,7 @@ const LIGHT_MOTIFS: Record<Exclude<StoryWorldMotif, 'plain'>, Omit<StoryWorldPal
   mystery: {
     label: '雾港铜绿',
     pageBg: '#ECF1EC',
-    surfaceBg: '#F7FAF7',
+    surfaceBg: '#FAFBF8',
     accent: '#216356',
     accentSoft: 'rgba(33, 99, 86, 0.13)',
     seal: '#8A354A',
@@ -158,15 +279,59 @@ const DARK_MOTIFS: Record<Exclude<StoryWorldMotif, 'plain'>, Omit<StoryWorldPale
   },
 };
 
+const MOTIF_SCORING_RULES: ReadonlyArray<{
+  motif: Exclude<StoryWorldMotif, 'plain'>;
+  keywords: readonly string[];
+}> = [
+  {
+    motif: 'orbit',
+    keywords: ['星舰', '机甲', '赛博', '量子', '太空', '轨道', '星际', '光年', '空间站', '舰桥'],
+  },
+  {
+    motif: 'mystery',
+    keywords: ['诡异', '灵异', '旧日', '克苏鲁', '复苏', '雾港', '悬疑', '凶案', '调查员', '厉鬼', '诡域'],
+  },
+  {
+    motif: 'cloud',
+    keywords: ['修仙', '灵气', '金丹', '筑基', '元婴', '仙宗', '剑修', '飞升', '道友', '法宝', '丹田', '炼气'],
+  },
+  {
+    motif: 'bamboo',
+    keywords: ['江湖', '武林', '客栈', '剑客', '镖局', '大侠', '刀光', '内力', '掌门', '轻功'],
+  },
+  {
+    motif: 'court',
+    keywords: ['朝堂', '皇宫', '王爷', '尚书', '陛下', '太后', '殿下', '府邸', '御书房', '丞相'],
+  },
+  {
+    motif: 'arch',
+    keywords: ['魔法', '魔导', '精灵', '公爵', '圣殿', '魔杖', '骑士', '巨龙', '城堡', '魔力'],
+  },
+];
+
+/**
+ * Multi-signal weighted motif inference (title hits weigh 3, distinct excerpt hits weigh 1).
+ * Requires either a title match or at least 2 distinct excerpt cues so a single stray word
+ * never hijacks the book's visual theme.
+ */
 export function inferStoryWorldMotif(title: string, excerpt = ''): StoryWorldMotif {
-  const sample = `${title}\n${excerpt.slice(0, 600)}`;
-  if (/星舰|机甲|赛博|量子|太空|轨道|终端|星际|光年|AI/.test(sample)) return 'orbit';
-  if (/诡异|灵异|鬼|旧日|克苏鲁|复苏|雾港|悬疑|凶案|调查员/.test(sample)) return 'mystery';
-  if (/修仙|灵气|金丹|筑基|元婴|仙宗|剑修|飞升|道友|法宝/.test(sample)) return 'cloud';
-  if (/江湖|武林|客栈|剑客|镖局|大侠|刀光|内力/.test(sample)) return 'bamboo';
-  if (/朝堂|皇宫|王爷|尚书|陛下|太后|殿下|府邸/.test(sample)) return 'court';
-  if (/魔法|魔导|精灵|公爵|圣殿|魔杖|骑士|巨龙|城堡/.test(sample)) return 'arch';
-  return 'plain';
+  const cleanTitle = title.trim();
+  const sampleExcerpt = excerpt.slice(0, 1200);
+  let bestMotif: StoryWorldMotif = 'plain';
+  let bestScore = 0;
+
+  for (const rule of MOTIF_SCORING_RULES) {
+    let score = 0;
+    for (const kw of rule.keywords) {
+      if (cleanTitle.includes(kw)) score += 3;
+      else if (sampleExcerpt.includes(kw)) score += 1;
+    }
+    if (score >= 2 && score > bestScore) {
+      bestScore = score;
+      bestMotif = rule.motif;
+    }
+  }
+  return bestMotif;
 }
 
 export function resolveStoryWorldPalette(

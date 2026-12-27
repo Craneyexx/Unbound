@@ -37,12 +37,23 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
+import okhttp3.Call;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import org.json.JSONObject;
 
 @CapacitorPlugin(name = "UnboundBridge")
 public class UnboundBridgePlugin extends Plugin {
@@ -55,11 +66,17 @@ public class UnboundBridgePlugin extends Plugin {
 
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final ConcurrentHashMap<String, ActiveStream> activeStreams = new ConcurrentHashMap<>();
+    private final OkHttpClient baseHttpClient = new OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .connectionPool(new okhttp3.ConnectionPool(4, 2, TimeUnit.SECONDS))
+        .build();
 
     private static final class ActiveStream {
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final AtomicBoolean finished = new AtomicBoolean(false);
-        volatile HttpURLConnection connection;
+        volatile Call call;
         volatile Future<?> future;
     }
 
@@ -196,6 +213,8 @@ public class UnboundBridgePlugin extends Plugin {
         String method = call.getString("method", "GET").toUpperCase();
         JSObject headers = call.getObject("headers", new JSObject());
         String body = call.getString("body");
+        boolean requestBase64 = "base64".equalsIgnoreCase(call.getString("requestEncoding", "utf8"));
+        boolean encodeBase64 = "base64".equalsIgnoreCase(call.getString("responseEncoding", "utf8"));
         Integer timeoutMsObj = call.getInt("timeoutMs", 300000);
         int timeoutMs = Math.max(5000, timeoutMsObj != null ? timeoutMsObj : 300000);
 
@@ -205,7 +224,7 @@ public class UnboundBridgePlugin extends Plugin {
             return;
         }
 
-        stream.future = executor.submit(() -> runStream(streamId, urlString, method, headers, body, timeoutMs, stream));
+        stream.future = executor.submit(() -> runStream(streamId, urlString, method, headers, body, requestBase64, encodeBase64, timeoutMs, stream));
 
         JSObject result = new JSObject();
         result.put("streamId", streamId);
@@ -227,10 +246,10 @@ public class UnboundBridgePlugin extends Plugin {
 
     private void cancelStream(ActiveStream stream) {
         stream.cancelled.set(true);
-        HttpURLConnection conn = stream.connection;
-        if (conn != null) {
+        Call httpCall = stream.call;
+        if (httpCall != null) {
             try {
-                conn.disconnect();
+                httpCall.cancel();
             } catch (Exception ignored) {
             }
         }
@@ -240,12 +259,116 @@ public class UnboundBridgePlugin extends Plugin {
         }
     }
 
+    private static final String VAULT_REF_PREFIX = "__UB_VAULT_REF__";
+    private static final String VAULT_REF_SUFFIX = "__";
+    private static final Pattern VAULT_REF_PATTERN = Pattern.compile("__UB_VAULT_REF__([A-Za-z0-9_.:-]+)__");
+
+    private static final class DecodedVaultRecord {
+        final String value;
+        final String allowedOrigin;
+
+        DecodedVaultRecord(String value, String allowedOrigin) {
+            this.value = value;
+            this.allowedOrigin = allowedOrigin;
+        }
+    }
+
+    private static String normalizeOrigin(String urlOrOrigin) {
+        if (urlOrOrigin == null) return null;
+        String trimmed = urlOrOrigin.trim();
+        if (trimmed.isEmpty()) return null;
+        try {
+            return normalizeOrigin(new URL(trimmed));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String normalizeOrigin(URL url) {
+        if (url == null) return null;
+        String protocol = url.getProtocol() != null ? url.getProtocol().toLowerCase() : "";
+        if (!"http".equals(protocol) && !"https".equals(protocol)) return null;
+        String host = url.getHost() != null ? url.getHost().toLowerCase() : "";
+        if (host.isEmpty()) return null;
+        int port = url.getPort();
+        boolean isDefault = port == -1
+            || ("http".equals(protocol) && port == 80)
+            || ("https".equals(protocol) && port == 443);
+        return isDefault ? (protocol + "://" + host) : (protocol + "://" + host + ":" + port);
+    }
+
+    private static String encodeVaultRecord(String value, String allowedOrigin) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("v", 1);
+            obj.put("s", value);
+            String normOrigin = normalizeOrigin(allowedOrigin);
+            obj.put("o", normOrigin != null ? normOrigin : JSONObject.NULL);
+            return obj.toString();
+        } catch (Exception ex) {
+            return value;
+        }
+    }
+
+    private static DecodedVaultRecord decodeVaultRecord(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+            try {
+                JSONObject obj = new JSONObject(trimmed);
+                if (obj.optInt("v", 0) == 1 && obj.has("s") && !obj.isNull("s")) {
+                    String secret = obj.getString("s");
+                    String origin = obj.isNull("o") ? null : normalizeOrigin(obj.optString("o", null));
+                    return new DecodedVaultRecord(secret, origin);
+                }
+            } catch (Exception ignored) {
+                // Fall back to legacy plain string record.
+            }
+        }
+        return new DecodedVaultRecord(raw, null);
+    }
+
+    private static boolean isAuthHeaderName(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase();
+        return "authorization".equals(lower) || "x-goog-api-key".equals(lower) || "x-api-key".equals(lower);
+    }
+
+    private String resolveHeaderVaultRefs(String headerName, String headerValue, URL targetUrl) throws Exception {
+        if (!isAuthHeaderName(headerName) || headerValue == null || !headerValue.contains(VAULT_REF_PREFIX)) {
+            return headerValue;
+        }
+        String targetOrigin = normalizeOrigin(targetUrl);
+        Matcher matcher = VAULT_REF_PATTERN.matcher(headerValue);
+        StringBuffer out = new StringBuffer();
+        while (matcher.find()) {
+            String slot = matcher.group(1);
+            String raw = decryptRawSecret(slot);
+            if (raw == null) {
+                throw new SecurityException("Blocked: unknown credential reference");
+            }
+            DecodedVaultRecord record = decodeVaultRecord(raw);
+            if (record == null) {
+                throw new SecurityException("Blocked: unknown credential reference");
+            }
+            if (record.allowedOrigin != null && !record.allowedOrigin.isEmpty()
+                    && !record.allowedOrigin.equals(targetOrigin)) {
+                throw new SecurityException("Blocked: credential origin mismatch");
+            }
+            matcher.appendReplacement(out, Matcher.quoteReplacement(record.value));
+        }
+        matcher.appendTail(out);
+        return out.toString();
+    }
+
     private void runStream(
         String streamId,
         String urlString,
         String method,
         JSObject headers,
         String body,
+        boolean requestBase64,
+        boolean encodeBase64,
         int timeoutMs,
         ActiveStream stream
     ) {
@@ -254,19 +377,13 @@ public class UnboundBridgePlugin extends Plugin {
             emitDoneOnce(streamId, stream);
             return;
         }
-        HttpURLConnection connection = null;
+        Response response = null;
         try {
             URL url = new URL(urlString);
-            connection = (HttpURLConnection) url.openConnection();
-            stream.connection = connection;
-            connection.setRequestMethod(method);
-            connection.setConnectTimeout(Math.min(timeoutMs, 30000));
-            connection.setReadTimeout(timeoutMs);
-            connection.setUseCaches(false);
-            connection.setInstanceFollowRedirects(false);
-            connection.setDoInput(true);
+            Request.Builder reqBuilder = new Request.Builder().url(url);
 
             boolean hasAcceptEncoding = false;
+            String contentType = null;
             Iterator<String> headerKeys = headers.keys();
             while (headerKeys.hasNext()) {
                 String key = headerKeys.next();
@@ -275,31 +392,59 @@ public class UnboundBridgePlugin extends Plugin {
                     if ("accept-encoding".equalsIgnoreCase(key)) {
                         hasAcceptEncoding = true;
                     }
-                    connection.setRequestProperty(key, value);
+                    if ("content-type".equalsIgnoreCase(key)) {
+                        contentType = value;
+                    }
+                    String resolvedValue;
+                    try {
+                        resolvedValue = resolveHeaderVaultRefs(key, value, url);
+                    } catch (SecurityException secEx) {
+                        emitErrorOnce(streamId, stream, secEx.getMessage());
+                        return;
+                    }
+                    reqBuilder.header(key, resolvedValue);
                 }
             }
             if (!hasAcceptEncoding) {
-                connection.setRequestProperty("Accept-Encoding", "identity");
+                reqBuilder.header("Accept-Encoding", "identity");
             }
 
-            if (body != null && !"GET".equals(method) && !"HEAD".equals(method)) {
-                byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
-                connection.setDoOutput(true);
-                connection.setFixedLengthStreamingMode(bodyBytes.length);
-                try (OutputStream os = connection.getOutputStream()) {
-                    os.write(bodyBytes);
-                    os.flush();
-                }
+            boolean requiresBody = "POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method);
+            boolean forbidsBody = "GET".equals(method) || "HEAD".equals(method);
+            MediaType mediaType = contentType != null ? MediaType.parse(contentType) : null;
+            RequestBody requestBody = null;
+            if (!forbidsBody && body != null) {
+                byte[] bodyBytes = requestBase64
+                    ? Base64.decode(body, Base64.DEFAULT)
+                    : body.getBytes(StandardCharsets.UTF_8);
+                requestBody = RequestBody.create(bodyBytes, mediaType);
+            } else if (requiresBody) {
+                requestBody = RequestBody.create(new byte[0], mediaType);
+            }
+            reqBuilder.method(method, requestBody);
+
+            OkHttpClient client = baseHttpClient.newBuilder()
+                .connectTimeout(Math.min(timeoutMs, 30000), TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .callTimeout(0, TimeUnit.MILLISECONDS)
+                .build();
+
+            Call httpCall = client.newCall(reqBuilder.build());
+            stream.call = httpCall;
+            if (stream.cancelled.get()) {
+                httpCall.cancel();
+                emitDoneOnce(streamId, stream);
+                return;
             }
 
-            int status = connection.getResponseCode();
+            response = httpCall.execute();
+            int status = response.code();
             JSObject respHeaders = new JSObject();
-            Map<String, List<String>> rawHeaders = connection.getHeaderFields();
-            if (rawHeaders != null) {
-                for (Map.Entry<String, List<String>> entry : rawHeaders.entrySet()) {
-                    if (entry.getKey() != null && entry.getValue() != null && !entry.getValue().isEmpty()) {
-                        respHeaders.put(entry.getKey().toLowerCase(), String.join(", ", entry.getValue()));
-                    }
+            for (String name : response.headers().names()) {
+                List<String> values = response.headers().values(name);
+                if (!values.isEmpty()) {
+                    respHeaders.put(name.toLowerCase(), String.join(", ", values));
                 }
             }
 
@@ -311,11 +456,54 @@ public class UnboundBridgePlugin extends Plugin {
                 notifyListeners("streamOpen", openEvent);
             }
 
-            InputStream inputStream = (status >= 200 && status < 400)
-                ? connection.getInputStream()
-                : connection.getErrorStream();
+            ResponseBody respBody = response.body();
+            InputStream inputStream = (!"HEAD".equals(method) && respBody != null)
+                ? respBody.byteStream()
+                : null;
 
-            if (inputStream != null) {
+            if (inputStream != null && encodeBase64) {
+                byte[] readBuf = new byte[12288];
+                byte[] carry = new byte[2];
+                int carryLen = 0;
+                try (InputStream in = inputStream) {
+                    int n;
+                    while (!stream.cancelled.get() && (n = in.read(readBuf)) != -1) {
+                        if (n == 0) continue;
+                        int total = carryLen + n;
+                        int usable = (total / 3) * 3;
+                        if (usable > 0 && !stream.cancelled.get() && !stream.finished.get()) {
+                            byte[] aligned = new byte[usable];
+                            if (carryLen > 0) {
+                                System.arraycopy(carry, 0, aligned, 0, carryLen);
+                            }
+                            System.arraycopy(readBuf, 0, aligned, carryLen, usable - carryLen);
+                            JSObject chunkEvent = new JSObject();
+                            chunkEvent.put("streamId", streamId);
+                            chunkEvent.put("chunk", Base64.encodeToString(aligned, Base64.NO_WRAP));
+                            notifyListeners("streamChunk", chunkEvent);
+                        }
+                        int rem = total - usable;
+                        if (rem > 0) {
+                            int srcOffset = Math.max(0, usable - carryLen);
+                            if (usable == 0) {
+                                System.arraycopy(readBuf, 0, carry, carryLen, n);
+                                carryLen = total;
+                            } else {
+                                System.arraycopy(readBuf, srcOffset, carry, 0, rem);
+                                carryLen = rem;
+                            }
+                        } else {
+                            carryLen = 0;
+                        }
+                    }
+                    if (carryLen > 0 && !stream.cancelled.get() && !stream.finished.get()) {
+                        JSObject tailEvent = new JSObject();
+                        tailEvent.put("streamId", streamId);
+                        tailEvent.put("chunk", Base64.encodeToString(carry, 0, carryLen, Base64.NO_WRAP));
+                        notifyListeners("streamChunk", tailEvent);
+                    }
+                }
+            } else if (inputStream != null) {
                 CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPLACE)
                     .onUnmappableCharacter(CodingErrorAction.REPLACE);
@@ -375,13 +563,14 @@ public class UnboundBridgePlugin extends Plugin {
             if (stream.cancelled.get()) {
                 emitDoneOnce(streamId, stream);
             } else {
+                android.util.Log.w("UnboundBridge", "Stream failed: " + ex.getClass().getSimpleName() + ": " + String.valueOf(ex.getMessage()));
                 emitErrorOnce(streamId, stream, "Transport error: " + ex.getClass().getSimpleName());
             }
         } finally {
             activeStreams.remove(streamId, stream);
-            if (connection != null) {
+            if (response != null) {
                 try {
-                    connection.disconnect();
+                    response.close();
                 } catch (Exception ignored) {
                 }
             }
@@ -432,32 +621,94 @@ public class UnboundBridgePlugin extends Plugin {
         call.resolve(info);
     }
 
+    private void encryptAndStoreSecret(String key, String rawJson) throws Exception {
+        SecretKey masterKey = getOrCreateMasterKey();
+        Cipher cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION);
+        cipher.init(Cipher.ENCRYPT_MODE, masterKey);
+        byte[] iv = cipher.getIV();
+        byte[] ciphertext = cipher.doFinal(rawJson.getBytes(StandardCharsets.UTF_8));
+        byte[] combined = new byte[iv.length + ciphertext.length];
+        System.arraycopy(iv, 0, combined, 0, iv.length);
+        System.arraycopy(ciphertext, 0, combined, iv.length, ciphertext.length);
+        String encoded = Base64.encodeToString(combined, Base64.NO_WRAP);
+        boolean committed = getVaultPrefs().edit().putString(key, encoded).commit();
+        if (!committed) {
+            throw new java.io.IOException("AndroidKeyStore persist failed");
+        }
+    }
+
+    private String decryptRawSecret(String key) throws Exception {
+        String encoded = getVaultPrefs().getString(key, null);
+        if (encoded == null) {
+            return null;
+        }
+        byte[] combined = Base64.decode(encoded, Base64.NO_WRAP);
+        if (combined.length <= GCM_IV_LENGTH) {
+            throw new java.io.IOException("Corrupted secret entry");
+        }
+        byte[] iv = new byte[GCM_IV_LENGTH];
+        byte[] ciphertext = new byte[combined.length - GCM_IV_LENGTH];
+        System.arraycopy(combined, 0, iv, 0, GCM_IV_LENGTH);
+        System.arraycopy(combined, GCM_IV_LENGTH, ciphertext, 0, ciphertext.length);
+
+        SecretKey masterKey = getOrCreateMasterKey();
+        Cipher cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION);
+        cipher.init(Cipher.DECRYPT_MODE, masterKey, new GCMParameterSpec(GCM_TAG_BITS, iv));
+        byte[] plain = cipher.doFinal(ciphertext);
+        return new String(plain, StandardCharsets.UTF_8);
+    }
+
     @PluginMethod
     public void vaultSet(PluginCall call) {
         String key = call.getString("key");
         String value = call.getString("value");
+        String allowedOrigin = call.getString("allowedOrigin");
         if (key == null || key.isEmpty() || value == null) {
             call.reject("Missing key or value");
             return;
         }
         try {
-            SecretKey masterKey = getOrCreateMasterKey();
-            Cipher cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION);
-            cipher.init(Cipher.ENCRYPT_MODE, masterKey);
-            byte[] iv = cipher.getIV();
-            byte[] ciphertext = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
-            byte[] combined = new byte[iv.length + ciphertext.length];
-            System.arraycopy(iv, 0, combined, 0, iv.length);
-            System.arraycopy(ciphertext, 0, combined, iv.length, ciphertext.length);
-            String encoded = Base64.encodeToString(combined, Base64.NO_WRAP);
-            boolean committed = getVaultPrefs().edit().putString(key, encoded).commit();
-            if (!committed) {
-                call.reject("AndroidKeyStore persist failed");
-                return;
-            }
+            encryptAndStoreSecret(key, encodeVaultRecord(value, allowedOrigin));
             call.resolve();
         } catch (Exception ex) {
             call.reject("AndroidKeyStore encrypt failed: " + ex.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void vaultCopy(PluginCall call) {
+        String fromKey = call.getString("fromKey");
+        String toKey = call.getString("toKey");
+        String allowedOrigin = call.getString("allowedOrigin");
+        if (fromKey == null || fromKey.isEmpty() || toKey == null || toKey.isEmpty()) {
+            call.reject("Missing fromKey or toKey");
+            return;
+        }
+        try {
+            String raw = decryptRawSecret(fromKey);
+            JSObject result = new JSObject();
+            if (raw == null) {
+                result.put("copied", false);
+                call.resolve(result);
+                return;
+            }
+            DecodedVaultRecord record = decodeVaultRecord(raw);
+            String reqOrigin = normalizeOrigin(allowedOrigin);
+            String effectiveOrigin;
+            if (record.allowedOrigin != null && !record.allowedOrigin.isEmpty()) {
+                if (reqOrigin != null && !reqOrigin.equals(record.allowedOrigin)) {
+                    call.reject("Blocked: cannot rebind credential origin");
+                    return;
+                }
+                effectiveOrigin = record.allowedOrigin;
+            } else {
+                effectiveOrigin = reqOrigin;
+            }
+            encryptAndStoreSecret(toKey, encodeVaultRecord(record.value, effectiveOrigin));
+            result.put("copied", true);
+            call.resolve(result);
+        } catch (Exception ex) {
+            call.reject("AndroidKeyStore copy failed: " + ex.getMessage());
         }
     }
 
@@ -469,28 +720,14 @@ public class UnboundBridgePlugin extends Plugin {
             return;
         }
         try {
-            String encoded = getVaultPrefs().getString(key, null);
+            // Verify entry exists and decrypts cleanly; NEVER return plaintext to JS!
+            String raw = decryptRawSecret(key);
             JSObject result = new JSObject();
-            if (encoded == null) {
+            if (raw == null) {
                 result.put("value", JSObject.NULL);
-                call.resolve(result);
-                return;
+            } else {
+                result.put("value", VAULT_REF_PREFIX + key + VAULT_REF_SUFFIX);
             }
-            byte[] combined = Base64.decode(encoded, Base64.NO_WRAP);
-            if (combined.length <= GCM_IV_LENGTH) {
-                call.reject("Corrupted secret entry");
-                return;
-            }
-            byte[] iv = new byte[GCM_IV_LENGTH];
-            byte[] ciphertext = new byte[combined.length - GCM_IV_LENGTH];
-            System.arraycopy(combined, 0, iv, 0, GCM_IV_LENGTH);
-            System.arraycopy(combined, GCM_IV_LENGTH, ciphertext, 0, ciphertext.length);
-
-            SecretKey masterKey = getOrCreateMasterKey();
-            Cipher cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION);
-            cipher.init(Cipher.DECRYPT_MODE, masterKey, new GCMParameterSpec(GCM_TAG_BITS, iv));
-            byte[] plain = cipher.doFinal(ciphertext);
-            result.put("value", new String(plain, StandardCharsets.UTF_8));
             call.resolve(result);
         } catch (Exception ex) {
             call.reject("AndroidKeyStore decrypt failed: " + ex.getMessage());

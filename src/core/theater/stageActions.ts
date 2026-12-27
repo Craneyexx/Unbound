@@ -2,6 +2,7 @@ import type { PromptChatMessage } from '@core/ai/client.js';
 import { deriveGeminiStreamUrl } from '@core/ai/client.js';
 import type { ModelProfile } from '@core/ai/modelProfiles.js';
 import { deriveOpenAIChatUrl } from '@core/net/endpointPolicy.js';
+import { isOpeningTurn } from './actNumbering.js';
 import {
   buildMemoryRepairPreview,
   evaluateTurnMemory,
@@ -10,23 +11,29 @@ import {
   type TurnMemoryRecord,
 } from './memoryLedger.js';
 import { extractTurnSegments } from './frontendCardDetector.js';
+import { stripImageTags } from './imageTagParser.js';
 import type { TheaterSession } from './sessionStore.js';
+import { extractThoughtAndProse, stripInlineThoughtTags } from './thoughtPanelParser.js';
 
 export function chatEndpoint(profile: ModelProfile) {
+  if (profile.exactEndpoint) return profile.baseUrl.replace(/\/+$/, '');
   return profile.provider === 'gemini'
     ? deriveGeminiStreamUrl(profile.baseUrl, profile.model)
     : deriveOpenAIChatUrl(profile.baseUrl);
 }
 
 export function visibleText(content: string) {
-  return extractVisibleNarrativeProse(
-    extractTurnSegments(content)
-      .filter((s) => s.kind === 'prose')
-      .map((s) => s.text)
-      .join('\n'),
-  )
-    .replace(/<think>[\s\S]*$/i, '')
-    .trim();
+  const withoutThoughts = extractThoughtAndProse(content, { allowUnclosed: true }).prose;
+  return stripInlineThoughtTags(
+    stripImageTags(
+      extractVisibleNarrativeProse(
+        extractTurnSegments(withoutThoughts)
+          .filter((s) => s.kind === 'prose')
+          .map((s) => s.text)
+          .join('\n'),
+      ),
+    ),
+  ).trim();
 }
 
 export function suggestionMessages(session: TheaterSession): PromptChatMessage[] {
@@ -237,6 +244,7 @@ export function changeTurn(
       reasoning: old.reasoning,
       speakerCastId: old.speakerCastId,
       speakerName: old.name,
+      dialogueSpeakers: old.dialogueSpeakers,
     };
   if ('edit' in change) swipes[selected] = change.edit;
   const reasoning =
@@ -264,6 +272,7 @@ export function changeTurn(
       }
     });
   }
+  const dialogueSpeakers = 'swipe' in change ? snapshots[selected]?.dialogueSpeakers : undefined;
   messages[index] = {
     ...old,
     ...(opening.overrides && { openingVariableOverrides: opening.overrides }),
@@ -273,6 +282,7 @@ export function changeTurn(
     reasoning,
     name,
     speakerCastId,
+    dialogueSpeakers,
   };
   const memoryEnabled = !s.pureTavernMode && s.enableMemoryLedger !== false;
   const memory =
@@ -284,6 +294,13 @@ export function changeTurn(
   delete snapshots[selected];
   history[id] = snapshots;
   if (old.role !== 'assistant') return base;
+  // Opening prologues are framing setup, not narrated acts — never stamp `待补记` on them.
+  if (isOpeningTurn(old, index) && !memory) {
+    if (!ledger?.turns[id]) return base;
+    const turns = { ...ledger.turns };
+    delete turns[id];
+    return { ...base, memoryLedger: { revision: ledger.revision + 1, turns } };
+  }
   // Disabling collection still allows a previous swipe to restore its own
   // evidence. A new or edited swipe must never inherit the old prose's facts.
   if (!memoryEnabled && !memory) {
@@ -294,6 +311,11 @@ export function changeTurn(
   }
   const replacement = memory
     ? renumber(memory, index + 1)
-    : evaluateTurnMemory({ rawResponse: content, turnId: id, turnSequence: index + 1 }).record;
+    : evaluateTurnMemory({
+        rawResponse: content,
+        turnId: id,
+        turnSequence: index + 1,
+        expectProtocolTail: false,
+      }).record;
   return { ...base, memoryLedger: upsertTurnMemoryRecord(ledger, replacement) };
 }

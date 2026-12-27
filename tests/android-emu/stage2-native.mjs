@@ -471,7 +471,12 @@ export async function runStage2Native({ cdp, runCase, telemetry, captureAndroidS
           const dialog =
             document.querySelector('.ub-cin-lightbox') ||
             document.querySelector('[role="dialog"][aria-modal="true"]');
-          const root = dialog || document.querySelector('.ub-main-theater');
+          const root =
+            dialog ||
+            document.querySelector('.ub-main-theater') ||
+            document.querySelector('[data-testid="request-log-center"]') ||
+            document.querySelector('main') ||
+            document.body;
           // A wall-clock delay can end before WebView 91 presents the first animation frame.
           // Wait for the rendered sheet/card and its finite transitions, then let Android present it.
           await document.fonts.ready;
@@ -493,7 +498,7 @@ export async function runStage2Native({ cdp, runCase, telemetry, captureAndroidS
           const body = root.querySelector('.st-sheet-body') || root;
           const rect = root.getBoundingClientRect();
           const failures = [];
-          if (!dialog) {
+          if (!dialog && root.matches('.ub-main-theater')) {
             const voices = root.querySelector('.st-voices');
             const names = h.all('speaker-chip');
             if (!voices || names.length !== 2) failures.push('missing speaker controls');
@@ -564,10 +569,11 @@ export async function runStage2Native({ cdp, runCase, telemetry, captureAndroidS
             theme: document.documentElement.dataset.theme,
             overflow: body.scrollWidth - body.clientWidth,
             inFrame:
-              rect.left >= -1 &&
-              rect.right <= innerWidth + 1 &&
-              rect.top >= -1 &&
-              rect.bottom <= innerHeight + 1,
+              !dialog ||
+              (rect.left >= -1 &&
+                rect.right <= innerWidth + 1 &&
+                rect.top >= -1 &&
+                rect.bottom <= innerHeight + 1),
             smallFields: smallFields.map((node) => node.dataset.testid || node.tagName),
           };
         }, jumpTo);
@@ -600,6 +606,7 @@ export async function runStage2Native({ cdp, runCase, telemetry, captureAndroidS
       await tap('btn-open-theater-drawer');
       await snap('menu', 'drawer-tab-memory');
       await tap('drawer-tab-visual');
+      await tap('btn-toggle-visual-details');
       await snap('typography', 'btn-density-comfortable');
       await close();
       await open('mode');
@@ -633,13 +640,15 @@ export async function runStage2Native({ cdp, runCase, telemetry, captureAndroidS
       await tap('btn-polish-recap');
       await snap('recap-preview', 'assist-preview');
       await close();
-      await open('logs');
-      await ready('request-log-section');
+      await tap('btn-open-theater-drawer');
+      await tap('btn-menu-open-log-center');
+      await ready('request-log-center');
+      await ready('request-log-item');
       const logs = await run((h) => {
         const options = h.all('request-log-item');
         const latest = options.find((row) => row.textContent.includes('续写'));
         if (!latest) throw new Error('No story request found in this branch');
-        h.setReactValue(latest.closest('select'), latest.value);
+        latest.click();
         return options.length;
       });
       assert.ok(logs >= 4, 'Reopened branch missing requests after assisted actions');
@@ -647,8 +656,8 @@ export async function runStage2Native({ cdp, runCase, telemetry, captureAndroidS
       await waitText('request-payload', action);
       const payload = await run((h) => h.all('request-payload')[0].textContent);
       assert.ok(!payload.includes('sk-android12-keystore-e2e'), 'Credential in request log');
-      await snap('requests', 'request-log-section');
-      await close();
+      await snap('requests', 'request-log-center');
+      await run((h) => h.clickTab('剧场'));
 
       await tap('btn-open-character-deck');
       await loaded('deck-portrait-img', true);

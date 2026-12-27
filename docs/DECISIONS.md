@@ -741,3 +741,482 @@
 | **2. Android 12 模拟器真原生实测** | **26/26 全绿，退出码 0** | `npm run test:android:emu` 在 WHPX + 宿主 GPU（`unbound_api31`，API 31，WebView `91.0.4472.114`）全量跑通 **26/26**，含新增 **Case 25（Stage 5E）**：`exLibris=3, sections=9/9, cinemaWide=OK`；既有 5A/5B/5C/5D、Stage 2/3/4 160+ 张几何矩阵及大 TXT/EPUB 全绿；Case 26 未捕获 JS 异常 **0**，`logcat` 零致命报错。真模拟器实拍图 `25a-stage5e-paper-workshop.png`、`25b-stage5e-paper-settings-index.png`、`25c-stage5e-paper-settings-cinema.png`、`25d-stage5e-ink-settings-index.png` 已逐张 `read_file` 目视审查通过。 |
 | **3. 本地出包与 iOS 同步** | **Android APK 出包成功；iOS 同步成功** | • `npm run cap:sync:ios` & `npm run build:android:local` 均退出码 0（4 个原生插件同步完好）<br>• Debug APK：`android/app/build/outputs/apk/debug/app-debug.apk`（28,081,832 bytes，SHA-256 `3C6E69A794C51F31AAB087DA7B0A94B387F589D8E5A1C18D05EDA9A67F3B3A64`）<br>• Release 未签名 APK：`android/app/build/outputs/apk/release/app-release-unsigned.apk`（25,518,037 bytes，SHA-256 `B6B39F50A6F040AE8565AB5090FFCB17961325127E5D3A7BC64E8B312413F8EB`）<br>• **iOS 未签名 arm64 IPA**：阶段五（5A~5E）现已全部封板，按纪律尚未擅自 `git push`，待主人验收确认后决定是否推送触发 `macos-26` 云端构建 iOS IPA。 |
 | **4. 实体真机实测** | **尚未执行（诚实边界）** | 尚未在 OPPO A72 5G（Android 12）或 iPhone 13（iOS 16.6.1）实体机安装验收（含实体线性马达 4 联试音台手感、真机大屏/窄屏设置切换流畅度与真实相册/文件导入体验）；本地验证、WebKit、Android 12 模拟器通过与出包成功均不冒充真机通过。 |
+
+---
+
+## 阶段六 · 切片 6A 实测台账（共享 3D 殿堂引擎、琉璃微光材质与原生手机壳层重铸，2026-12-24）
+
+严格对照 [STAGE6_3D_SANCTUARY_SPEC.md](./STAGE6_3D_SANCTUARY_SPEC.md) 第一、二章架构铁律与「切片 6A」全部交付项、[PRODUCT_CHARTER.md](./PRODUCT_CHARTER.md) 第五章及 [AGENTS.md](../AGENTS.md) 第 7 节完成阶段六首片（**6A**），严守零 `color-mix()`、零 `100dvh`、零 `accent-color`、`src/core/` 100% 纯 TS 分层、移动端 `dpr <= 2` 与按需休眠 `0% GPU` 红线，`d:\ai项目\YueJing` 保持只读零改动，未执行 `git push`。
+
+### 一、落地清单
+
+1. **纯 TS 3D 调度数学与性能偏好核心（`src/core/` 零 Three.js/React/DOM/Capacitor）**：
+   - 新增 [src/core/theme/sanctuary3dLogic.ts](../src/core/theme/sanctuary3dLogic.ts)：纯函数封装 `resolveSanctuaryRenderMode`（`full/lite` + `reducedMotion` + WebGL 探测统一决策）、`clampSanctuaryDpr`（移动端强钳制 `[1, 2]`）、`stepParallax`（指数阻尼收敛自动停帧）、`clientPointToNdc`（射线拾取 NDC 映射，含 `-0` 归一化）与 `evaluateDemandRenderStep`（静止 2 帧自动休眠状态机）；
+   - 扩展 [src/core/theme/feedbackPrefs.ts](../src/core/theme/feedbackPrefs.ts)：新增持久化偏好 `sanctuary3dMode: 'full' | 'lite'`（默认 `'full'`，向后兼容旧记录），在 [Appearance.tsx](../src/ui/settings/Appearance.tsx) 与 [FeedbackSettings.tsx](../src/ui/settings/FeedbackSettings.tsx) 均提供显式切换控件。
+2. **单共享 WebGLRenderer 殿堂引擎与程序化 PBR 材质库（`src/ui/sanctuary3d/`）**：
+   - [SanctuaryEngine.ts](../src/ui/sanctuary3d/SanctuaryEngine.ts)：全 App 共享唯一 `WebGLRenderer` 实例池（`rendererCreatedCount === 1`，彻底避免 iOS WKWebView 上下文上限黑屏）、`ResizeObserver` 响应式 `dpr <= 2` 钳制、严格事件驱动按需渲染（`invalidate()` 唤醒 60fps、静止收敛自动取消 `rAF` 进入 0 GPU 休眠并同步写入 `data-3d-idle="true"` 与 `window.__ubSanctuary3dMetrics`）、`Raycaster` 点击拾取与 `webglcontextlost/restored` 恢复；
+   - [SanctuaryMaterials.ts](../src/ui/sanctuary3d/SanctuaryMaterials.ts)：离线程序化 Canvas PBR 纹理（带 albedo/roughness/bump 与水平无缝环绕）缓存库——覆盖**胡桃木、白橡木、精装布纹（冷玉/天青/朱砂/深墨）、书页切口、拉丝黄铜、羊脂暖玉、天青琉璃、黑曜石**及按主题切换的室内暖灯 `PMREMGenerator` 环境贴图；
+   - [SanctuaryViewport.tsx](../src/ui/sanctuary3d/SanctuaryViewport.tsx) + [TriRealmOrbScene.tsx](../src/ui/sanctuary3d/TriRealmOrbScene.tsx) + [TriRealmShowcase.tsx](../src/ui/sanctuary3d/TriRealmShowcase.tsx)：通用 React 3D 挂载容器（触摸/鼠标微视差、点击射线拾取、切换 `lite` 即刻释放共享上下文回退等质感 2.5D 高光态），在「外观与主题」落地三境光影材质球展台。
+3. **重塑「阅境琉璃微光气韵」与旗舰手机壳层（390×844 第一视角）**：
+   - [tokens.ts](../src/core/theme/tokens.ts) + [styles.css](../src/app/styles.css) + [settings.css](../src/ui/settings/settings.css) + [workshop.css](../src/ui/tavern/workshop.css)：全面恢复阅境同源的**柔雾冷玉 `#1F6B57` + 朱砂 `#BD4738`、清朗天青 `#185B94` + 赭石 `#C66A2B`、墨夜玄漆鎏金 `#D9A95B` + 朱砂 `#E06B58`**，告别 Stage 5 过素的死黑主按钮与死灰选中块；全站卡片与实体按键补齐 **`YuePaper` 左上→右下方向性柔光洗底 + `0.75px` 顶部镜面高光边**；
+   - 新增 [YueSealBadge.tsx](../src/ui/components/primitives/YueSealBadge.tsx)（双层圆角内框 + 选中 `-4deg` 微旋印章徽章）全量替换设置页 9 大分栏旧灰底图标；
+   - 新增 [CollapsibleHeader.tsx](../src/ui/components/primitives/CollapsibleHeader.tsx)（原生大标题滚动收缩顶栏，接入藏书阁、酒馆工坊与设置页，静止从容留白零顶格，上滑平滑浮现不重影悬眉，轻触回顶）；
+   - 升级底部悬浮玻璃 Dock（[App.tsx](../src/app/App.tsx) + [styles.css](../src/app/styles.css)）：冷玉/天青/鎏金琉璃光囊 + 顶部 `0.75px` 高光边 + **32px 柔和渐隐羽化遮罩（`::before`）**彻底消除列表底端一刀腰斩，并支持再点当前 Tab 平滑回顶；
+   - 设置子页切入/返回升级 60fps 合成原生推页转场（`.ub-push-enter` / `.ub-pop-back-enter`，仅动画 `transform` + `opacity`，完整受「减少动态」保护）。
+
+### 二、两轮实拍目视审丑与跨端回归捕获的真实根因修复（留存教训）
+
+1. **柔雾羊脂玉球与暖底对比度 + 收缩悬眉透底重影 + 桌面分栏悬眉冲突（第 1 轮 390×844 & 1280×800 审丑捕获）**：
+   - 将羊脂玉 PBR 基底微调为温润青白暖玉并加深展台径向微光纵深，显著提升浅色主题立体轮廓；
+   - 将收缩悬眉改为不透明实底纸色 + `::after` 12px 柔和向下渐隐边，彻底杜绝上滑后底层分组文字与悬眉重影；
+   - 新增 `mobileOnlySticky` 开关，防止桌面分栏设置滚动右侧内容时在左侧顶栏重复浮出悬眉。
+2. **WebKit 与 Android 12 隐藏挂载下的 `data-3d-idle` 异步竞态（WebKit & Android 12 首跑捕获）**：
+   - 根因：移动端设置页子视图初始处于 `display: none`，切入子页时 `ResizeObserver` 触发 `syncSize() -> invalidate()` 将引擎置为活跃帧，而 React `setIsIdle(false)` 尚未刷新 DOM 属性，导致 `data-3d-idle` 与 `window.__ubSanctuary3dMetrics.isIdle` 短暂错位；
+   - 根治：`SanctuaryEngine.setIdleState` 与 `mount` 直接同步更新宿主 `viewportEl.dataset['3dIdle']`，并在 `syncSize()` 中忽略 `0×0` 隐藏态容器，WebKit 与 Android 12 WebView 91 均稳定收敛。
+3. **3D 材质球 UV 水平接缝、Dock 左端弹簧越界微颤与 `.prefs button` 样式吞没（Android 12 模拟器第 1 轮真截图审丑捕获）**：
+   - 将程序化球体纹理底色改为纯纵向渐变 + 水平环绕云纹（`-size / 0 / +size` 平铺），彻底消除天青琉璃球旋转后的纵向接缝；
+   - 将移动端 Dock 光囊过渡曲线收束为平滑阻尼 `--ub-ease-spring`，彻底消除切回最左项时的 2px 越界回弹；
+   - 在 `settings.css` 放行 `.ub-tri-mode-chip` 与 `.ub-tri-caption-btn` 免受 `.prefs button:not(.ub-btn)` 通用清零规则影响，恢复 `精雕 3D` 琉璃胶囊与三境按钮完整立体边线。
+
+### 三、四层诚实验证证据
+
+| 验证层 | 实测结果 | 实测细节与边界 |
+| --- | --- | --- |
+| **1. 本地自动化验证** | **全部退出码 0** | • 静态审计：全站 `color-mix()=0`、`100dvh=0`、`accent-color=0`，`src/core/` 跨层违规 `=0`，`d:\ai项目\YueJing` 本任务零改动<br>• `npm run typecheck`：退出码 0<br>• `npm run test:unit`：**36 文件 / 327 用例全绿（1.25s）**（新增 [stage6aSanctuaryEngine.test.ts](../tests/unit/stage6aSanctuaryEngine.test.ts) 6 项核心单测）<br>• `npm run build`：204 模块生产构建通过（293ms）<br>• Playwright（Chromium）：全量 **86/86 零回退**（含新增 [stage6a-sanctuary-engine.spec.ts](../tests/e2e/stage6a-sanctuary-engine.spec.ts) 及终版复测 `stage6a` + `stage5a` + `stage5e` 3/3 全绿）<br>• Playwright（WebKit 移动模拟）：`stage6a-sanctuary-engine.spec.ts` + `stage5a-foundation.spec.ts` + `stage5e-workshop-settings.spec.ts` **3/3 全绿（19.3s）**，零控制台报错<br>• `390×844`（柔雾 + 清朗 + 墨夜 + 轻量静雅 + 滚动收缩）与 `1280×800`（三主题）全部实拍图均已逐张 `read_file` 目视审丑并通过。 |
+| **2. Android 12 模拟器真原生实测** | **27/27 全绿，退出码 0** | `npm run test:android:emu` 在 WHPX + 宿主 GPU（`unbound_api31`，API 31，WebView `91.0.4472.114`）安装终版 Debug APK 全量跑通 **27/27**，含新增 **Case 26（Stage 6A）**：`webgl=1(dpr=2), idle=true, frames=345, seals=9, liteFallback=OK`；既有 5A~5E、Stage 2/3/4 160+ 张几何矩阵及大 TXT/EPUB 全绿；Case 27 未捕获 JS 异常 **0**，`logcat` 零致命报错。终版真模拟器实拍图 `26a-stage6a-paper-appearance-3d.png`、`26b-stage6a-clear-appearance-3d.png`、`26c-stage6a-ink-appearance-3d.png`、`26d-stage6a-paper-settings-index.png`、`26e-stage6a-paper-bookshelf.png` 已逐张 `read_file` 目视审查通过。 |
+| **3. 本地出包与 iOS 同步** | **Android APK 出包成功；iOS 同步成功** | • `npm run cap:sync:ios` & `npm run build:android:local` 均退出码 0（4 个原生插件同步完好）<br>• Debug APK：`android/app/build/outputs/apk/debug/app-debug.apk`（28,283,716 bytes，SHA-256 `72FFBEF953592AD4FF2F593E52DFA9FCEF728E2358922C53F77A366C396DBB51`）<br>• Release 未签名 APK：`android/app/build/outputs/apk/release/app-release-unsigned.apk`（25,534,680 bytes，SHA-256 `FB17313940BAF730AC5D7304B908B2FA01C0BD6857E3286C4DC36502F2F83549`）<br>• **iOS 未签名 arm64 IPA**：按纪律未执行 `git push`，尚未触发云端 `macos-26` 出包。 |
+| **4. 实体真机实测** | **尚未执行（诚实边界）** | 尚未在 OPPO A72 5G（Android 12 · 天玑 720）或 iPhone 13（iOS 16.6.1）实体机安装验收（含实体机触控微视差跟手度、天玑 720 实机 WebGL 功耗温控、实体机推页转场与收缩顶栏手感）；本地验证、WebKit、Android 12 模拟器通过与出包成功均不冒充真机通过。 |
+
+---
+
+## 阶段六 · 切片 6B 实测台账（藏书阁全 3D 暖灯胡桃木书架与 3D 实体抽书展卷，2026-12-24）
+
+严格对照 [STAGE6_3D_SANCTUARY_SPEC.md](./STAGE6_3D_SANCTUARY_SPEC.md) 第二章 3D 架构铁律与「切片 6B」交付项、[PRODUCT_CHARTER.md](./PRODUCT_CHARTER.md) 第五章及 [AGENTS.md](../AGENTS.md) 第 7 节完成阶段六第二片（**6B**），直接复用 6A 单共享 WebGLRenderer（`SanctuaryEngine`）与 `SanctuaryViewport`，严守零 `color-mix()`、零 `100dvh`、零 `accent-color`、`src/core/` 100% 纯 TS 分层、移动端 `dpr <= 2` 与静止 0 GPU 休眠红线，`d:\ai项目\YueJing` 保持只读零改动，未执行 `git push`。
+
+### 一、落地清单
+
+1. **纯 TS 3D 书架排版与抽书展卷动力学核心（`src/core/` 零 Three.js/React/DOM/Capacitor）**：
+   - 新增 [src/core/books/bookshelf3dLayout.ts](../src/core/books/bookshelf3dLayout.ts)：三套主题建筑木阁配置（**柔雾 = `warmWalnut` 浅胡桃温润木阁**、**清朗 = `mapleWood` 素雅枫木画阁**、**墨夜 = `walnut` 深胡桃暗房书柜**）、响应式列数排布（手机 390px 竖屏 3 列×2 层 / 桌面宽屏 5 列×2 层 + 100+ 藏书多阁无上限分页）、依体积与章节数计算的自然书脊厚度与书高、少书（0~2 本）时的黄铜书立与微光添书引位均衡布局、以及阻尼抽书旋转与约 `260ms` 封面翻启收敛状态机。
+2. **共享 PBR 实木扩展与高清封面纹理缓存**：
+   - 扩展 [SanctuaryMaterials.ts](../src/ui/sanctuary3d/SanctuaryMaterials.ts)：新增 `warmWalnut`（温润浅胡桃）、`mapleWood`（素雅枫木）、`vermilionSilk`（哑光光泽朱红丝带）与 `endpaper`（米白棉纸环衬），保持与 6A 全部材质兼容；
+   - 新增 [BookCoverTextureCache.ts](../src/ui/sanctuary3d/BookCoverTextureCache.ts)：离线离屏 Canvas 渲染与显存缓存管理，无缝兼容 EPUB 提取真实封面、手动相册换封与无图 6 套出版级布面自动排版封面，并同步生成竖排宋体精装书脊纹理，随删书/换封/卸载自动 `.dispose()` 释放显存。
+3. **全 3D 暖灯胡桃木书架舞台、3D 实体抽书检视与封面翻启展卷**：
+   - 新增 [Bookshelf3DScene.ts](../src/ui/sanctuary3d/Bookshelf3DScene.ts) 与 [Bookshelf3DStage.tsx](../src/ui/sanctuary3d/Bookshelf3DStage.tsx)，并轻量扩展 [SanctuaryViewport.tsx](../src/ui/sanctuary3d/SanctuaryViewport.tsx) 支持抽书态横向拖拽旋转与长按拾取（浏览态保持 `touch-action: pan-y` 不抢页面滚动）；
+   - 构建凹进式企口木背板、45° 前缘倒角高光木搁板、隐藏式拉丝黄铜暖灯槽、每层独立暖色聚光与接触阴影、多部件真实 3D 精装书（左铰链前封 Pivot、弧形书脊、带飘口纸页切口块、3D 燕尾朱红丝带）、建筑感阶梯黄铜书立与可点击导入的微光添书引位；
+   - 点选或长按书架藏书可抽出书本微倾面向读者、横向轻滑旋转查看封皮反光/书脊/纸页切口，浮卡展示作者/章节进度与快捷操作；点击「开始阅读 / 继续阅读」触发约 `260ms` 3D 封面绕书脊翻启 + 镜头微推入书页过渡（逻辑先提交、带硬超时护栏与重复点击瞬时直达，绝不阻塞阅读器挂载）；
+   - 同步提供轻量编目清单切换（隐藏 3D 舞台并休眠 GPU，适配 100+ 藏书）与等质感 2.5D 高光木架降级态（适配 `lite` 轻量静雅、`prefers-reduced-motion` 及无 WebGL 环境）。
+4. **藏书阁顶栏与工具条质感升级（100% 保留既有业务与测试契约）**：
+   - [BookshelfView.tsx](../src/ui/bookshelf/BookshelfView.tsx) + [styles.css](../src/app/styles.css)：取消手机顶栏旧孤立黑圆点，升级为带 `0.75px` 镜面高光棱的三境光影图标触感按钮；搜索/格式筛选/排序/书阁清单切换科学分排，在 390px 下零孤儿换行与零横向溢出；既有 TXT/EPUB 导入、多策略封面提取、旧书静默补提、手动换封/恢复、阅读器打开与进度恢复、删除确认全部 100% 零回退。
+
+### 二、两轮实拍目视审丑与性能排障留存教训
+
+1. **本地 dataURL 封面 `loading="lazy"` 延迟解码缺陷（首轮回归捕获）**：上方加入 3D 书架舞台后，书墙靠下书籍的 `<img loading="lazy">` 在未滚动前延迟解码；已移除 [BookCoverArtwork.tsx](../src/ui/components/BookCoverArtwork.tsx) 对本地 dataURL 的 `loading="lazy"`（改用 `decoding="async"`），确保全库封面即刻清晰解码。
+2. **首轮 390×844 & 1280×800 实拍审丑四项精雕**：
+   - 将 L 型黄铜书立顶部半圆拱重雕为**阶梯建筑感拉丝黄铜立板与配重块**，彻底消除正视图“小蘑菇”观感；
+   - 优化手机工具条在同时存在 EPUB/TXT 格式筛选时的响应式分行，消除视图切换器孤立掉行；
+   - 延伸底裙木板并调正相机填充比，彻底消除手机端底角深色缝隙；同时将桌面宽屏（`>= 760px`）由 4 列扩展为 **5 列宽景胡桃木殿堂**；
+   - 将 3D 木纹/企口背板/封面 Canvas 尺寸精调至高清晰度低显存甜点（木纹 `256`、封面 `384×546`、书脊 `96×384`），保持像素级锐利的同时将冷启时间与纹理显存占用大幅压缩，并发回归与移动 GPU 体验同步提速。
+
+### 三、四层诚实验证证据
+
+| 验证层 | 实测结果 | 实测细节与边界 |
+| --- | --- | --- |
+| **1. 本地自动化验证** | **全部退出码 0** | • 静态审计：全站 CSS `color-mix()=0`、`100dvh=0`、`accent-color=0`，`src/core/` 跨层违规 `=0`，`d:\ai项目\YueJing` 零修改<br>• `npm run typecheck`：退出码 0<br>• `npm run test:unit`：**37 文件 / 333 用例全绿（908ms）**（新增 [stage6bBookshelf3d.test.ts](../tests/unit/stage6bBookshelf3d.test.ts) 6 项核心单测）<br>• `npm run build`：208 模块生产构建通过（325ms）<br>• Playwright（Chromium）：**87/87 全量零回退**（含新增 [stage6b-bookshelf-3d.spec.ts](../tests/e2e/stage6b-bookshelf-3d.spec.ts)，86/87 首跑 + `stage5c-fate-dice.spec.ts` 19.9s 复测全绿）<br>• Playwright（WebKit 移动模拟）：`stage6b-bookshelf-3d.spec.ts` + `stage6a-sanctuary-engine.spec.ts` + `stage5b-bookshelf-reader.spec.ts` **3/3 全绿（23.5s）**，零控制台报错<br>• `390×844`（仅 1 本真实封面书柔雾/墨夜 + 多书柔雾/清朗/墨夜 + 3D 抽书旋转 + 2.5D 降级态）与 `1280×800`（柔雾/墨夜宽景）全部实拍图均已逐张 `read_file` 目视审丑并通过。 |
+| **2. Android 12 模拟器真原生实测** | **28/28 全绿，退出码 0** | `npm run test:android:emu` 在 WHPX + 宿主 GPU（`unbound_api31`，API 31，WebView `91.0.4472.114`）安装终版 Debug APK 全量跑通 **28/28**，含新增 **Case 27（Stage 6B）**：`webgl=1(dpr=2), inspect+rotate=OK, unfoldToReader=OK, listToggle=OK, inkWalnut=OK`；跨 Case 26（6A 设置页 3D）与 Case 27（6B 书架 3D）始终共享唯一 `WebGLRenderer`（`activeRendererCount=1`），无泄漏；Case 28 未捕获 JS 异常 **0**，`logcat` 零致命报错。真模拟器实拍图 `27a-stage6b-paper-bookshelf-3d.png`、`27b-stage6b-inspect-3d.png`、`27c-stage6b-ink-bookshelf-3d.png` 已归档至 `artifacts/stage6b/android12/` 并逐张 `read_file` 目视审查通过。 |
+| **3. 本地出包与 iOS 同步** | **Android APK 出包成功；iOS 同步成功** | • `npm run build:android:local` 与 `npm run cap:sync:ios`（4 个原生插件同步完好）均退出码 0<br>• Debug APK：`android/app/build/outputs/apk/debug/app-debug.apk`（28,112,335 bytes，SHA-256 `1C6570F3C3500E7356226C59B7DF7369851F953D9728BB4869A3DDBEE924FFC8`）<br>• Release 未签名 APK：`android/app/build/outputs/apk/release/app-release-unsigned.apk`（25,555,109 bytes，SHA-256 `F4CEB96A5E24E6805EA14608DA08A55F2E4E347575A577453389983A0D0E4DDB`）<br>• **iOS 未签名 arm64 IPA**：按纪律未执行 `git push`，尚未触发云端 `macos-26` 出包。 |
+| **4. 实体真机实测** | **尚未执行（诚实边界）** | 尚未在 OPPO A72 5G（Android 12 · 天玑 720）或 iPhone 13（iOS 16.6.1）实体机安装验收（含实体机单指触控抽书旋转跟手度、260ms 3D 翻启入书视觉连贯性、真机 100+ 藏书翻阁帧率与实机相册换封）；本地验证、WebKit、Android 12 模拟器通过与出包成功均不冒充真机通过。 |
+
+
+---
+
+## 阶段六 · 切片 6C 实测台账（文学剧场「推门入书」3D 书境舞台、沉浸收 Dock 与磁吸书签球，2026-12-24）
+
+严格对照 [STAGE6_3D_SANCTUARY_SPEC.md](./STAGE6_3D_SANCTUARY_SPEC.md) 第二章 3D 架构铁律与「切片 6C」全部交付项、[PRODUCT_CHARTER.md](./PRODUCT_CHARTER.md) 第五章及 [AGENTS.md](../AGENTS.md) 第 7 节完成阶段六第三片（**6C**），100% 复用 6A 单共享 WebGLRenderer（`SanctuaryEngine` / `SanctuaryViewport` / `SanctuaryMaterials`）与 6B 封面缓存（`BookCoverTextureCache`），严守零 `color-mix()`、零 `100dvh`、零 `accent-color`、`src/core/` 100% 纯 TS 分层、移动端 `dpr <= 2` 与静止 0 GPU 休眠红线，`d:\ai项目\YueJing` 保持只读零改动，未执行 `git push`。
+
+### 一、落地清单
+
+1. **纯 TS 书境光影配方与磁吸书签球动力学核心（`src/core/` 零 Three.js/React/DOM/Capacitor）**：
+   - 新增 [src/core/theater/theaterPortal3dLogic.ts](../src/core/theater/theaterPortal3dLogic.ts)：覆盖 6 大题材（`mystery` 雾港幽微 / `cloud` 青岚烟霞 / `orbit` 深空星芒 / `court` 暖灯宫廊 / `bamboo` 夜雨竹廊 / `arch` 圣殿古金）与三境通用书境（柔雾/清朗/墨夜）的 3D 门幕光影配方、`shouldShowTheaterPortalStage` 生命周期判定（仅空白新局或刚从原著切入且尚未发言首幕挂载，进入多幕长阅读即刻卸载 0 GPU）、`extractCanonScrollExcerpt` 原著当章引文提炼与 `stepPortalEntrance` 有界入场收敛；
+   - 新增 [src/core/theater/floatingOrbLogic.ts](../src/core/theater/floatingOrbLogic.ts)：提纯移植自 `YueJing/App/Story/StoryTheaterFloatingHub.swift` 的贴边夹紧、释放速度预测磁吸落边（`projectOrbSnapResult`）、防越界玻璃菜单定位（`computeOrbMenuPlacement`）与安全持久化序列化；
+   - 升级 [src/core/theater/fateDiceVisual.ts](../src/core/theater/fateDiceVisual.ts)：将 3D 物理因果棱晶骰材质对齐 6A 体系——**柔雾「羊脂暖玉」**、**清朗「天青琉璃」**、**墨夜「黑曜鎏金」**，新增 `clearcoat` / `clearcoatRoughness` / `sheen` 釉面 PBR 令牌。
+2. **「推门入书」3D 书境开场扉页舞台（彻底取代空洞白纸）**：
+   - 新增 [TheaterPortal3DScene.ts](../src/ui/sanctuary3d/TheaterPortal3DScene.ts) 与 [TheaterPortalStage.tsx](../src/ui/sanctuary3d/TheaterPortalStage.tsx)：复用 6A 单共享 `WebGLRenderer` 与 `SanctuaryViewport`，构建倒角胡桃木/枫木拱门 + 拉丝黄铜嵌线 + 半开双扇格栅木书门 + 门内悬浮精装书（经 `BookCoverTextureCache` 贴原书真实封面与垂坠朱红丝带）+ 极克制微粒光尘；入场与交互时 60fps 唤醒，收敛后严格停止 `rAF` 进入 `data-3d-idle="true"` 0 GPU 休眠；`lite` / `prefers-reduced-motion` / 无 WebGL 无缝降级为 2.5D 高光拱门；
+   - 扉页中央展示精致 `YuePaper` **原著当前章引文卷轴卡**（含原书封面微徽、章节进度与当章真实氛围摘录），下方提供 4 格清晰琉璃开局入口（选书开局 / 角色卡开局 / 添加人物或自由新开一局 / 导入 `.jsonl` 记录），为 Stage 7 拆书世界情报卡与六维建卡台预留主位。
+3. **消灭移动端底部双下巴：区分「剧场书案大厅」与「沉浸剧场舞台」**：
+   - 新增 [TheaterLobby.tsx](../src/ui/theater/TheaterLobby.tsx)：采用 6A `CollapsibleHeader`（不顶格滚动收缩）、「案头续幕」琉璃主卡、「推门入书 · 三径开局」实体卡片（含 `YueSealBadge` 双层印章徽章与快捷选书/选角色卡原生抽屉）及全部书案存档列表；
+   - [App.tsx](../src/app/App.tsx) + [TheaterView.tsx](../src/ui/theater/TheaterView.tsx) + [styles.css](../src/app/styles.css) + [theater.css](../src/ui/theater/theater.css)：在手机竖屏（`< 900px`）进入具体某一局沉浸剧场舞台时，全局 4 栏悬浮 Dock 完整收起退场（`data-dock-hidden="true"`，彻底消灭底部双下巴，Android 12 模拟器正文可视屏占比由 `0.80` 跃升至 **`0.88`**），顶栏接入不顶格的轻盈浮眉与清晰的 **`‹ 书案`** 返回按钮（1 Tap 回大厅即恢复全局 Dock，且跨 Tab 记住大厅/舞台状态，绝无死胡同）。
+4. **移植阅境「右侧磁吸贴边书签悬浮球」与升级既有 3D 器物**：
+   - 新增 [TheaterFloatingBookmarkOrb.tsx](../src/ui/theater/TheaterFloatingBookmarkOrb.tsx)：静止态紧贴右缘（或左缘）缩为不挡正文的半圆微光书签耳，支持全向手指拖拽 60fps 跟随、松手弹簧磁吸贴左右边缘并记住位置；轻触弹开精致玻璃浮窗菜单，直达 **3D 因果棱晶骰、3D 翻转角色手牌、本局变量、分支与存档、导演与画廊、剧场视觉排版**；
+   - [fateDiceRenderer.ts](../src/ui/theater/fateDice/fateDiceRenderer.ts) 升级为 `MeshPhysicalMaterial` 清晰度清漆釉面（退场 100% 销毁上下文零泄漏，与主共享引擎零冲突）；[castStudio.css](../src/ui/theater/castStudio.css) 为 3D 翻转手牌升级双层动态香槟金斜光反光（`.ub-hand-sheen`）；严格守住剧情分镜图绝对无框、迷雾合焦显影、全屏影院灯箱与单一滚动源流式不抢上翻铁律。
+
+### 二、两轮实拍审丑与跨端回归留存教训
+
+1. **新开局扉页被底端追底逻辑顶出首屏（第 1 轮 390×844 审丑捕获）**：原 `follow()` 统一将 `.ub-theater-scroll` 滚至底部，导致刚从原著入戏时把 3D 书境门幕顶出视窗外；已改为当 `showPortalStage === true` 时锚定 `scrollTop = 0`，首屏完整呈现 3D 书境拱门与当章引文卷轴卡。
+2. **磁吸书签耳在视口大幅缩放后漂移至中屏（第 1 轮 1280×800 桌面审丑捕获）**：原靠 JS 缓存宽度计算 `translateX`，视口由 390 拉伸到 1280 时产生滞后偏位；已改为非拖拽态直接使用 CSS 物理贴边锚定（`right: 0` / `left: 0`），无论横竖屏切换或分屏缩放均 100% 严丝合缝贴边零遮挡。
+3. **横屏紧凑视口下沉浸写作浮岛底部安全区被旧样式覆盖（全量安全区 E2E 捕获）**：`[data-stage-size] .st-composer { padding-bottom: 3px }` 覆盖了 `.is-theater-immersive .st-composer` 的 `env(safe-area-inset-bottom)`；已精准限定非软键盘态保留 `calc(6px + env(safe-area-inset-bottom, 0px))`，横屏 iPhone Home Indicator 安全区完全受保护。
+4. **手机沉浸态收起 Dock 后的历史 E2E 路径同步**：手机端沉浸剧场消灭底部双下巴后，同步更新了 11 处历史 E2E/辅助脚本中的移动端跨 Tab 导航为真实用户路径（`btn-theater-back-lobby` → 恢复 Dock → 点目标 Tab），无一削弱原有断言。
+
+### 三、四层诚实验证证据
+
+| 验证层 | 实测结果 | 实测细节与边界 |
+| --- | --- | --- |
+| **1. 本地自动化验证** | **全部退出码 0** | • 静态审计：全站 CSS `color-mix()=0`、`100dvh=0`、`accent-color=0`，`src/core/` 跨层违规 `=0`，`d:\ai项目\YueJing` 本任务零修改<br>• `npm run typecheck`：退出码 0<br>• `npm run test:unit`：**38 文件 / 338 用例全绿（945ms）**（新增 [stage6cTheaterSanctuary.test.ts](../tests/unit/stage6cTheaterSanctuary.test.ts) 5 项核心单测）<br>• `npm run build`：214 模块生产构建通过（321ms）<br>• Playwright（Chromium）：全量 **88/88 零回退**（含新增 [stage6c-theater-sanctuary.spec.ts](../tests/e2e/stage6c-theater-sanctuary.spec.ts)，83/88 首跑 + 修复横屏安全区后复测 22/22 全绿）<br>• Playwright（WebKit 移动模拟）：`stage6c-theater-sanctuary.spec.ts` + `stage5d-theater-cinema.spec.ts` + `stage5c-fate-dice.spec.ts` **3/3 全绿（24.9s）**，零控制台报错<br>• `390×844`（柔雾 + 墨夜：推门入书扉页、正文无框分镜、磁吸书签展开、剧场书案大厅）与 `1280×800`（柔雾 + 墨夜）全部 10 张实拍图均已归档至 `artifacts/stage6c/screenshots/` 并逐张 `read_file` 目视审丑通过。 |
+| **2. Android 12 模拟器真原生实测** | **29/29 全绿，退出码 0** | `npm run test:android:emu` 在 WHPX + 宿主 GPU（`unbound_api31`，API 31，WebView `91.0.4472.114`）安装终版 Debug APK 全量跑通 **29/29**（5m55s），含新增 **Case 28（Stage 6C）**：`webgl=1(dpr=2), dockCollapsed+Restored=OK, orbSnapL+R=OK, portalUnmount0GPU=OK`；Case 24 剧场正文可视屏占比由 `0.80` 跃升至 **`0.88`**；跨 6A/6B/6C 全程复用唯一共享 `WebGLRenderer`（`activeRendererCount=1`），3D 因果骰退出后 `activeContexts=0` 无泄漏；Case 29 未捕获 JS 异常 **0**，`logcat` 零致命报错。4 张真原生实拍图 `28a-stage6c-paper-canon-portal.png`、`28b-stage6c-paper-orb-menu.png`、`28c-stage6c-paper-lobby.png`、`28d-stage6c-ink-canon-portal.png` 已归档至 `artifacts/stage6c/android12/` 并逐张 `read_file` 目视审丑通过。 |
+| **3. 本地出包与 iOS 同步** | **Android APK 出包成功；iOS 同步成功** | • `npm run cap:sync:ios`（4 个原生插件同步完好）与 `npm run build:android:local` 均退出码 0<br>• Debug APK：`android/app/build/outputs/apk/debug/app-debug.apk`（28,115,297 bytes，SHA-256 `1FCEBD41F7047319D2D09AFE77ABD0F1692F3C69FE8390706522056F05059E18`）<br>• Release 未签名 APK：`android/app/build/outputs/apk/release/app-release-unsigned.apk`（25,574,031 bytes，SHA-256 `9702EB110A4C29EEE6F5F740DAD7D4AAFEC2FB45D8373E91C010B9D54DCA7C41`）<br>• **iOS 未签名 arm64 IPA**：按纪律未执行 `git push`，尚未触发云端 `macos-26` 出包。 |
+| **4. 实体真机实测** | **尚未执行（诚实边界）** | 尚未在 OPPO A72 5G（Android 12 · 天玑 720）或 iPhone 13（iOS 16.6.1）实体机安装验收（含实体机单指拖拽磁吸书签球阻尼与马达轻震、3D 书境门幕实机帧率与温控、iOS 软键盘弹起与安全区实机表现）；本地验证、WebKit、Android 12 模拟器通过与出包成功均不冒充真机通过。 |
+
+
+---
+
+## 阶段六 · 切片 6D 实测台账（酒馆工坊「全 3D 微缩造物案台（5 件精工器物）」与职责收拢，2026-12-24）
+
+严格对照 [STAGE6_3D_SANCTUARY_SPEC.md](./STAGE6_3D_SANCTUARY_SPEC.md) 第二章 3D 架构铁律与「切片 6D」全部交付项、[PRODUCT_CHARTER.md](./PRODUCT_CHARTER.md) 第五章及 [AGENTS.md](../AGENTS.md) 第 7 节完成阶段六第四片（**6D**），100% 复用 6A 单共享 WebGLRenderer（`SanctuaryEngine` / `SanctuaryViewport` / `SanctuaryMaterials`）与 6A 壳层原语（`CollapsibleHeader`、`YueSealBadge`、`SlidingSegmented`），直接挂载复用既有设置页创作模块（`ModelRoutes`、`TextParameters`、`CinemaDirectorSettings`、`TavernCompatSettings`）实现职责收拢与 100% 实时互通，严守零 `color-mix()`、零 `100dvh`、零 `accent-color`、`src/core/` 100% 纯 TS 分层、移动端 `dpr <= 2` 与静止 0 GPU 休眠红线，`d:\ai项目\YueJing` 保持只读零改动，未执行 `git push`。
+
+### 一、落地清单
+
+1. **纯 TS 造物案台排版、主题材质配方、动力学与扩展槽位核心（`src/core/` 零 React/DOM/Three.js/Capacitor）**：
+   - 新增 [src/core/tavern/workbench3dLogic.ts](../src/core/tavern/workbench3dLogic.ts)：定义 5 件器物元数据与手机竖屏（390px 二后三前）/ 桌面宽屏（1280px 全景错落）零重叠 3D 桌面布局（`computeWorkbenchArtifactLayout` / `computeMinimumArtifactClearance`）、三套主题光影案台配方（**柔雾 = 温润胡桃暖灯台 + 深苔绿皮桌垫 + 翠玉银行家台灯**、**清朗 = 冷玉枫木星台 + 靛灰桌垫 + 天青灯罩**、**墨夜 = 深漆胡桃鎏金暗房台 + 玄漆桌垫**）、有界阻尼浮升收敛状态机（`stepWorkbenchArtifactMotion`）、`案台 / 清单` 视图偏好持久化解析（`parseWorkshopViewMode`）、案台快速导入多格式分类器（`detectWorkshopImportKind`，支持 PNG/JSON 角色卡、世界书、预设、正则、快捷回复与 MD/TXT 资料）及 Stage 7 标准插件运行时 4 大接口槽位声明（`WORKSHOP_EXTENSION_SLOTS`）。
+2. **全 3D 微缩造物案台场景与动态立绘纹理缓存（`src/ui/sanctuary3d/`）**：
+   - 新增 [CharacterCardTextureCache.ts](../src/ui/sanctuary3d/CharacterCardTextureCache.ts)：离线离屏 Canvas 渲染与显存缓存，前排角色牌面动态贴上本地角色卡真实 `avatarDataUrl` 立绘（无图时回落出版级 Ex-Libris 藏书票牌面），随变更/卸载自动 `.dispose()` 释放显存；
+   - 新增 [TavernWorkbench3DScene.ts](../src/ui/sanctuary3d/TavernWorkbench3DScene.ts) 与 [TavernWorkbench3DStage.tsx](../src/ui/sanctuary3d/TavernWorkbench3DStage.tsx)：复用 6A 单共享 `WebGLRenderer` 与 `SanctuaryViewport`，构建倒角胡桃木/枫木 × 拉丝黄铜嵌边案台、经典翠玉/天青银行家台灯与暖灯光晕，错落陈列 5 件多部件真实倒角 PBR 可拾取器物（① **扇形立绘角色牌组**、② **带凸起书脊筋与朱红丝带的皮面烫金古籍**、③ **带真齿廓相互啮合的黄铜精密齿轮调律仪**、④ **12 棱黄铜框磨砂琉璃扩展魔方**、⑤ **双星轨环与水晶穹顶的星轨水晶罗盘**），悬停/点触微亮浮升 + 细微机械联动 + 声震反馈，停手严格进入 `data-3d-idle="true"` 0% GPU 休眠；同步提供完整 `lite` / `prefers-reduced-motion` / 无 WebGL 2.5D 高光案台降级态（`workshop-25d-fallback`）及 5 枚 `YuePaper` + `YueSealBadge` 触控直达卡与快速导入入口。
+3. **工坊重构、职责收拢与二级编辑器琉璃质感升级（`src/ui/tavern/`）**：
+   - 重构 [TavernHubView.tsx](../src/ui/tavern/TavernHubView.tsx)、[Workshop.tsx](../src/ui/tavern/Workshop.tsx) 及 [App.tsx](../src/app/App.tsx)：默认呈现 3D 微缩造物案台，顶栏接入 `CollapsibleHeader`（彻底不顶格），常驻可持久化 **`案台 / 清单`** 滑动切换控件与 **`全局变量`** 入口；点选任一器物通过原生推页平滑进入对应工坊模块，同时保留设置页原有路由零破坏（留待 6E 瘦身）；
+   - 新增 [TavernExtensionsCenter.tsx](../src/ui/tavern/TavernExtensionsCenter.tsx)（磨砂琉璃扩展魔方：原生沙盒状态 + Stage 7 4 大插件标准接口位 + 直接复用 `TavernCompatSettings` 实时同步纯酒馆与增强默认）与 [TavernCompassStudio.tsx](../src/ui/tavern/TavernCompassStudio.tsx)（星轨水晶罗盘：直接复用 `ModelRoutes` + `CinemaDirectorSettings` + 原生直连/局域网酒馆协议面板）；「黄铜齿轮调律仪」同步整合预设（含彩排）、正则、快捷回复与复用 `TextParameters`；
+   - 升级 [workshop.css](../src/ui/tavern/workshop.css)、[presetStudio.css](../src/ui/tavern/presetStudio.css)、[worldLibrary.css](../src/ui/tavern/worldLibrary.css) 全面对齐 6A `YuePaper` 柔光洗底、`0.75px` 镜面高光边与 `YueSealBadge` 印章徽章体系。
+
+### 二、两轮实拍审丑与 Android 12 真原生排障留存教训
+
+1. **首轮 390×844 审丑精雕（银行家台灯、皮质桌垫对比度与标牌间距）**：
+   - 将首版锥形灯罩升级为带拉丝黄铜端盖的经典**翠玉/天青银行家玻璃台灯罩**，并将柔雾/清朗桌垫加深为经典图书馆**深苔绿 (`#354841`) / 靛灰 (`#314459`) 哑光桌垫**，让 5 件黄铜/琉璃/立绘器物在浅深三境均具备博物馆级明暗层次；
+   - 微调 5 件器物桌面纵深与锚点高度并将 `快速导入` 按钮与 `造物案台 · 五器直达` 标题单行齐平，消除 390×844 标牌轻触邻角与竖屏多余换行。
+2. **Android 12 WebView 91 `.ub-push-enter` 永久 `will-change` 合成层冻结缺陷（第 2 轮真模拟器 `29c` 审丑捕获）**：
+   - 根因：[styles.css](../src/app/styles.css) 中 `.ub-push-enter` / `.ub-pop-back-enter` 声明了永久 `will-change: transform, opacity`，在 Android 12 WebView 91 (`91.0.4472.114`) 上，若在 200ms 推页动画窗口内立即切换内部子标签（如罗盘切「生图导演」并异步加载 SQLite 配置），合成器会将整块推页子树滞留在半透明旧帧；同时 `.wk :where(button:not(.ub-btn))` 需显式放行 `.ub-seg-item` 以免懒加载样式覆盖分段文字色；
+   - 根治：移除 `.ub-push-enter` / `.ub-pop-back-enter` 的永久 `will-change`（保留纯 GPU `transform`/`opacity` 关键帧动画），并在 [workshop.css](../src/ui/tavern/workshop.css) 放行 `.ub-seg-item`，终版 Android 12 真截图 `29c-stage6d-paper-compass.png` 100% 满不透明清晰渲染、SQLite `1792 × 1024` 16:9 实时同步与滑动光囊精准居中。
+3. **历史 E2E 工坊默认入口适配**：默认进入 3D 造物案台后，同步在 `navHelper.ts`、`visit.mjs`、Stage 3/4/5 历史用例与 Android 模拟器 Case 14/25 中追加真实点击 `workshop-view-list`（「清单」）切入经典 6 分区工作台，所有既有功能与断言 100% 保留零削弱。
+
+### 三、四层诚实验证证据
+
+| 验证层 | 实测结果 | 实测细节与边界 |
+| --- | --- | --- |
+| **1. 本地自动化验证** | **全部退出码 0** | • 静态审计：全站 CSS `color-mix()=0`、`100dvh=0`、`accent-color=0`，`src/core/` 跨层违规 `=0`，`d:\ai项目\YueJing` 本任务零修改<br>• `npm run typecheck`：退出码 0<br>• `npm run test:unit`：**39 文件 / 344 用例全绿（950ms）**（新增 [stage6dWorkshop3d.test.ts](../tests/unit/stage6dWorkshop3d.test.ts) 6 项核心单测）<br>• `npm run build`：220 模块生产构建通过（328ms）<br>• Playwright（Chromium）：全量 **89/89 零回退**（含新增 [stage6d-workshop-3d.spec.ts](../tests/e2e/stage6d-workshop-3d.spec.ts)；86/89 首跑 + 3 条并发 30s 超时项 `stage5a/5b/5c` 26.7s 复测全绿 + 终版 `stage6d` 复测通过）<br>• Playwright（WebKit 移动模拟）：`stage6d-workshop-3d.spec.ts` + `stage5e-workshop-settings.spec.ts` + `stage3-compact.spec.ts` + `stage3-workshop.spec.ts` **12/12 全绿**，零控制台报错<br>• `390×844`（柔雾/墨夜 3D 案台、器物高亮、扩展中心、罗盘导演、清单双切、轻量 2.5D 降级）与 `1280×800`（柔雾/墨夜/清朗三境宽景案台）全部 10 张实拍图归档至 `artifacts/stage6d/chromium/` 并已逐张 `read_file` 目视审丑通过。 |
+| **2. Android 12 模拟器真原生实测** | **30/30 全绿，退出码 0** | `npm run test:android:emu` 在 WHPX + 宿主 GPU（`unbound_api31`，API 31，WebView `91.0.4472.114`）安装终版 Debug APK 全量跑通 **30/30**（6m27s），含新增 **Case 29（Stage 6D）**：`webgl=1(dpr=2), artifacts=5/5, pins=5/5, ext+compassSync=OK, inkDarkroom=OK`（并验证 Case 25 设置页保存的 `1792 × 1024` 经原生 SQLite 100% 实时同步至工坊罗盘）；跨 6A/6B/6C/6D 全程复用唯一共享 `WebGLRenderer`（`activeRendererCount=1`），无泄漏；Case 30 未捕获 JS 异常 **0**，`logcat` 零致命报错。终版 4 张真原生实拍图 `29a-stage6d-paper-workbench-3d.png`、`29b-stage6d-paper-extensions.png`、`29c-stage6d-paper-compass.png`、`29d-stage6d-ink-workbench-3d.png` 已归档至 `artifacts/stage6d/android12/` 并逐张 `read_file` 目视审丑通过。 |
+| **3. 本地出包与 iOS 同步** | **Android APK 出包成功；iOS 同步成功** | • `npm run cap:sync:ios`（4 个原生插件同步完好）与 `npm run build:android:local` 均退出码 0<br>• Debug APK：`android/app/build/outputs/apk/debug/app-debug.apk`（28,116,480 bytes，SHA-256 `54584D36E710ECB69739AD017642AC4B264DE01A806F6944593F8D327C8FC1F0`）<br>• Release 未签名 APK：`android/app/build/outputs/apk/release/app-release-unsigned.apk`（25,595,242 bytes，SHA-256 `71188D9775748CCCB3ACB1374F48DEF0C13CDA6CEC37F592F3BB01BD10FEDF2E`）<br>• **iOS 未签名 arm64 IPA**：按纪律未执行 `git push`，尚未触发云端 `macos-26` 出包。 |
+| **4. 实体真机实测** | **尚未执行（诚实边界）** | 尚未在 OPPO A72 5G（Android 12 · 天玑 720）或 iPhone 13（iOS 16.6.1）实体机安装验收（含实体机单指触控微视差与 Raycasting 5 件器物拾取手感、天玑 720 实机 3D 案台渲染帧率与马达震动反馈）；本地验证、WebKit、Android 12 模拟器通过与出包成功均不冒充真机通过。 |
+
+---
+
+## 阶段六 · 切片 6E 及全线收官实测台账（书斋设置对齐 `YueJing` 瘦身 + 全 3D 三境光影材质球圆盘与展卷沙漏，2026-12-24）
+
+严格对照 [STAGE6_3D_SANCTUARY_SPEC.md](./STAGE6_3D_SANCTUARY_SPEC.md) 第二章 3D 架构铁律与「切片 6E」全部交付项、[PRODUCT_CHARTER.md](./PRODUCT_CHARTER.md) 第五章、[AGENTS.md](../AGENTS.md) 第 7 节并只读借鉴 `d:\ai项目\YueJing\App\Library\LibraryExploreSettings.swift` 完成阶段六收官切片（**6E**），至此 **Stage 6（6A → 6B → 6C → 6D → 6E）全线封板**。严守零 `color-mix()`、零 `100dvh`、零 `accent-color`、`src/core/` 100% 纯 TS 分层、全 App 单共享 WebGLRenderer（移动端 `dpr <= 2`、静止 0% GPU 休眠）、`d:\ai项目\YueJing` 零修改与未获批准严禁 `git push` 铁律。
+
+### 一、落地清单
+
+1. **纯 TS 书斋设置与圆盘动力学核心（`src/core/` 零 Three.js/React/DOM/Capacitor）**：
+   - 新增 [src/core/theme/settingsSanctuaryLogic.ts](../src/core/theme/settingsSanctuaryLogic.ts)：封装三境材质球椭圆圆盘排布（`computeOrbCarouselPose`）、最短圆弧阻尼收敛（`stepCarouselAngle` / `computeShortestAngleDelta`，保证静止自动进入 0 GPU 休眠）、手指横滑步进（`stepTriRealmBySwipe`）、轻量 2.5D 居中轮盘排序（`getCenteredRealmOrder`）、接入真实 `ReadingTimeLedgerData` 的诚实中文展卷沙漏文案格式化（`formatReadingHourglass`，绝不编造时长）与对齐 `YueJing` 的 4 大全局总控模块定义（`SETTINGS_PRIMARY_SECTIONS`）；
+   - 扩展 [tactileFeedback.ts](../src/ui/feedback/tactileFeedback.ts) 新增程序化玉石清脆微音效 `jadeChime` + 原生线性马达轻震联动。
+2. **顶部「全 3D 三境光影材质球圆盘展台 + 今日展卷记录沙漏」**：
+   - 升级 [SanctuaryViewport.tsx](../src/ui/sanctuary3d/SanctuaryViewport.tsx) 支持保留页面竖向滚动（`pan-y`）前提下的横向拨动实时预览与提交（`onSwipePreview` / `onSwipeEnd`）；
+   - 升维 [TriRealmOrbScene.tsx](../src/ui/sanctuary3d/TriRealmOrbScene.tsx) 与 [TriRealmShowcase.tsx](../src/ui/sanctuary3d/TriRealmShowcase.tsx) 为双层胡桃木/白橡木/枫木 × 拉丝黄铜嵌轨圆盘展台：**柔雾（羊脂暖玉 + 细金光环）**、**清朗（天青琉璃 + 银白星环与星珠）**、**墨夜（哑光黑曜石 + 双重鎏金星轨环）**，支持手指左右横滑与点按拾取，选中球体丝滑沿最短圆弧旋至中央微抬自转半周并泛出主题微光盘，严格复用唯一共享 `WebGLRenderer` 并在收敛后停帧休眠（`data-3d-idle="true"`）；`lite` / 减少动态 / 无 WebGL 无缝回退为可横滑点选的 2.5D 居中光环材质球；
+   - 在设置主屏紧邻材质球展台下方呈现对齐 `YueJing` 的**「今日展卷记录」精工沙漏徽章卡**（虚线双环沙漏圆徽 + 思源宋体真实今日阅读时长 + 本地藏书/剧场/画廊数与实际占用体积 + 朱印活跃点），并彻底清除旧版平铺状态白框。
+3. **书斋设置 4 大总控瘦身与工坊/剧场全链路直达**：
+   - 重构 [SettingsView.tsx](../src/ui/settings/SettingsView.tsx)、[Appearance.tsx](../src/ui/settings/Appearance.tsx)、[ReadingAndCraftSettings.tsx](../src/ui/settings/ReadingAndCraftSettings.tsx)、[VaultAndArchiveSettings.tsx](../src/ui/settings/VaultAndArchiveSettings.tsx)、[Advanced.tsx](../src/ui/settings/Advanced.tsx)、[SettingsTools.tsx](../src/ui/settings/SettingsTools.tsx) 及 [settings.css](../src/ui/settings/settings.css)：
+     1. **书斋外观与光影**（精修去重：强调色、字号/圆角、自定义 CSS 与酒馆/未完主题包导入导出，不再与主屏顶部 3D 展台重复）；
+     2. **阅读与空间手感**（整合 4 套独立护眼阅读纸色/排版默认 + 3D 空间表现「精雕 3D / 轻量静雅」、真机触感、程序化微音效、减少动态与 4 联器物试音台）；
+     3. **密钥保险箱与开放归档**（实时展示 Android KeyStore / iOS Keychain / 开发态隔离库状态、三类路线计数与一键跳转工坊管理密钥 + 开放 JSON/ZIP 归档与阅境互通）；
+     4. **本机诊断与关于**（本地藏书/剧场/画廊/体积概览、离线存储与流式通道自检、版本与 AltStore / SideStore 安装指南）；
+   - 设置主屏配备精致的**「酒馆工坊 · 模型与创作配置」快捷直达卡**（支持一键直达星轨罗盘·模型路由/生图导演、调律仪·采样参数、扩展魔方·酒馆兼容），并在 [App.tsx](../src/app/App.tsx)、[TavernHubView.tsx](../src/ui/tavern/TavernHubView.tsx) 与 [TavernCompassStudio.tsx](../src/ui/tavern/TavernCompassStudio.tsx) 打通一次性消费直达路由，同步将剧场内「去配置」按钮一步直连至工坊星轨罗盘模型路由。
+
+### 二、两轮实拍审丑与真原生回归捕获的真实根因修复（留存教训）
+
+1. **首轮 390×844 / 1280×800 目视审丑 4 项精修**：
+   - `.prefs button:not(.ub-btn)...` 通用清零规则意外清掉了 `.pref-audition-btn`（试音台 4 键）与 `.pref-reader-swatch` 的背景与描边；已显式放行，恢复立体纸面卡片质感；
+   - 390px 窄屏下 `.pref-metric-grid` 折为 2 列导致 3 项指标出现孤儿尾行；改为紧凑 3 列平齐布局，信息密度与平衡度大幅提升；
+   - 密钥库副标题在 390px 窄屏右侧胶囊旁出现单字折行；收紧文案与顶部对齐消除折行；同步微调外观三色板高度使桌面双栏更克制协调。
+2. **工坊直达意图 `workshopTarget` 重复消费缺陷（Android 12 模拟器 Case 29 捕获）**：
+   - 根因：从设置快捷卡直达「生图导演」后，`App.tsx` 未在 `TavernHubView` 消费 `workshopTarget` 后清空该状态；用户之后手动切回「工坊」Tab 时会被旧意图再次拉回「生图导演」而非 3D 案台；
+   - 根治：新增 `onNavigationTargetConsumed` 回调在首次导航后立即清空 `workshopTarget`，并在手动点击 3D 案台星轨罗盘时默认回正「模型路由」，彻底根除跨 Tab 回跳污染。
+
+### 三、阶段六收官四层诚实验证证据
+
+| 验证层 | 实测结果 | 实测细节与边界 |
+| --- | --- | --- |
+| **1. 本地自动化验证** | **全部退出码 0** | • 静态审计：全站 CSS `color-mix()=0`、`100dvh=0`、`accent-color=0`，`src/core/` 零 Three.js/React/DOM/Capacitor 侵入，`d:\ai项目\YueJing` 本任务零修改<br>• `npm run typecheck`：退出码 0<br>• `npm run test:unit`：**40 文件 / 350 用例全绿（1.02s）**（新增 [stage6eSettingsSanctuary.test.ts](../tests/unit/stage6eSettingsSanctuary.test.ts) 6 项核心单测）<br>• `npm run build`：223 模块生产构建通过（430ms）<br>• Playwright（Chromium）：全量 **90/90 零回退**（含新增 [stage6e-settings-sanctuary.spec.ts](../tests/e2e/stage6e-settings-sanctuary.spec.ts)；87/90 并发首跑 + 3 条 30s 超时项 `stage5a/5b/5c` 27.8s 复测全绿 + 终版 `stage6d` + `stage6e` 复测全绿）<br>• Playwright（WebKit 移动模拟）：`stage6e-settings-sanctuary.spec.ts` + `stage6a-sanctuary-engine.spec.ts` + `stage5e-workshop-settings.spec.ts` + `stage4-settings.spec.ts` **8/8 全绿（30.7s）**，零控制台报错<br>• `390×844`（柔雾/清朗/墨夜主屏、滚动折叠与工坊快捷卡、4 大子页、2.5D 轻量降级态）与 `1280×800`（柔雾/墨夜双栏）全部 11 张实拍图归档至 `artifacts/stage6e/chromium/` 并已逐张 `read_file` 目视审丑通过。 |
+| **2. Android 12 模拟器真原生实测** | **31/31 全绿，退出码 0** | `npm run test:android:emu` 在 WHPX + 宿主 GPU（`unbound_api31`，API 31，WebView `91.0.4472.114`）安装终版 Debug APK 全量跑通 **31/31**，含新增 **Case 30（Stage 6E）**：`webgl=1(dpr=2), swipe=paper->clear->ink, modules=4/4, hourglass="今日已展卷 21 秒", keystore+workshopLinks=OK`；跨 **6A/6B/6C/6D/6E 全线 3D 殿堂**全程仅创建并复用唯一共享 `WebGLRenderer`（`rendererCreatedCount=1`、`activeRendererCount=1`），无任何显存或上下文泄漏；Case 31 WebView 91 未捕获 JS 异常 **0**，`logcat` 零致命报错。终版 4 张真原生实拍图 `30a-stage6e-paper-settings-main.png`、`30b-stage6e-clear-settings-main.png`、`30c-stage6e-ink-settings-main.png`、`30d-stage6e-paper-vault-archive.png` 已归档至 `artifacts/stage6e/android12/` 并逐张 `read_file` 目视审丑通过。 |
+| **3. 本地出包与 iOS 同步** | **Android APK 出包成功；iOS 同步成功** | • `npm run cap:sync:ios`（4 个原生插件 `@capacitor-community/sqlite`、`@capacitor/filesystem`、`@capacitor/haptics`、`unbound-bridge` 同步完好）与 `npm run build:android:local` 均退出码 0<br>• Debug APK：`android/app/build/outputs/apk/debug/app-debug.apk`（28,208,315 bytes，SHA-256 `D35AD3C2C6725267CA5E79C3A2403930A7147F0ACFD6E25BDD69B270A73B2EDD`）<br>• Release 未签名 APK：`android/app/build/outputs/apk/release/app-release-unsigned.apk`（25,598,086 bytes，SHA-256 `9905D51478DF613E06358457291FB8E1018757B08D80647A7EA4910C25C37346`）<br>• **iOS 未签名 arm64 IPA**：阶段六（6A~6E）现已全线封板，按纪律未执行 `git push`，待主人本地/Android 真机验收拍板后再决定是否推送触发 `macos-26` 云端打包 iOS IPA。 |
+| **4. 实体真机实测** | **尚未执行（诚实边界）** | 尚未在 OPPO A72 5G（Android 12 · 天玑 720）或 iPhone 13（iOS 16.6.1）实体机安装验收（含实体机单指横滑三境材质球阻尼手感、玉石微音与线性马达轻震、天玑 720 实机全线 3D 殿堂帧率与温控、iOS WKWebView 安全区与真机触控表现）；本地验证、WebKit、Android 12 模拟器通过与出包成功均不冒充真机通过。 |
+
+---
+
+## 阶段六 · 实木拟真与动效精雕纠偏台账（去塑料感 3D 家具 → 照片级实木书架 + 3D 抽书翻封 + 工坊 Bento + 案头展卷动画 + 书斋去球疏朗分栏，2026-12-24）
+
+根据主人实机审阅反馈（「3D 书柜与拱门有塑料假感、酒馆 3D 案台过重、书斋三个球多余且宽屏分栏挤压、文学剧场大厅与正文上方过长」），确立**「去重建模、强真实材质与电影级交互动效」**原则，完成全站 4 屏 UI 与动画重塑。严守零 `color-mix()`、零 `100dvh`、零 `accent-color`、`src/core/` 零 UI/原生侵入、`d:\ai项目\YueJing` 只读零修改、未执行 `git push`。
+
+### 一、四屏核心重塑
+
+1. **书斋设置（[SettingsView.tsx](../src/ui/settings/SettingsView.tsx)、[Appearance.tsx](../src/ui/settings/Appearance.tsx)、[settings.css](../src/ui/settings/settings.css)）**：
+   - 删除顶部 3 个 3D 球展台；单栏/手机首屏改用紧凑的「三境纸感快捷条（温/朗/墨）」，桌面宽屏（`>= 1080px`）左侧目录收窄至 `276px–308px` 并隐藏重复快捷条，右侧「书斋外观与光影」获得宽敞舒展空间，重塑三张真实纸感预览卡（温纸/雪笺/玄墨），彻底根治标题孤字折行与按钮挤压。
+2. **酒馆工坊（[TavernBentoHub.tsx](../src/ui/tavern/TavernBentoHub.tsx)、[TavernHubView.tsx](../src/ui/tavern/TavernHubView.tsx)、[workshop.css](../src/ui/tavern/workshop.css)）**：
+   - 删除吃力的 3D 五器造物案台，升级为高定 **Bento 错落卡片阵**：顶部单行「智能导入酒馆资产」、首行全宽「角色画廊」主卡（扇形真实立绘叠卡预览）、次行「世界书与资料库 × 预设·正则·采样」、末行「模型与生图路由 × 酒馆规则与扩展」，保留「总览 / 清单」双切与全部工坊功能。
+3. **藏书阁（[Bookshelf3DStage.tsx](../src/ui/sanctuary3d/Bookshelf3DStage.tsx)、[BookInspect3DScene.ts](../src/ui/sanctuary3d/BookInspect3DScene.ts)、[styles.css](../src/app/styles.css)）**：
+   - 内置 3 套照片级实木高清纹理（`wood-honey-walnut.jpg` / `wood-white-oak.jpg` / `wood-dark-walnut.jpg`），构建通栏满幅实木书架（凹进实木背板 + 墙角 AO 暗影 + 顶光柔晕 + 倒角实木搁板 + 书底双层投影 + 装订压槽 + 右侧纸页切口厚度），彻底去除黑框娃娃屋、假亚克力立牌与黄塑料书立；
+   - 保留并升级**单本精装书 3D 抽书检视 & 三段式翻封展卷**：点书时背景实木书架电影景深失焦，经共享 `SanctuaryEngine` 独立呈现高精度单书 3D 拖拽旋转，点击阅读触发绕书脊铰链翻封露出定制扉页并丝滑推镜入书（`lite` / 减动效提供等质感 CSS 3D 降级）。
+4. **文学剧场（[TheaterLobby.tsx](../src/ui/theater/TheaterLobby.tsx)、[TheaterPortalStage.tsx](../src/ui/sanctuary3d/TheaterPortalStage.tsx)、[TheaterView.tsx](../src/ui/theater/TheaterView.tsx)、[theater.css](../src/ui/theater/theater.css)）**：
+   - 剧场大厅全面对齐 `YueJing` `StoryHubView` 极简 4 层节奏（开启新故事主卡 + 角色与自由开局/导入聊天双卡 + 继续游玩单卡 + 模型预设单行状态条 + 其他故事列表）；
+   - 彻底撤掉 3D 拱形木门与正文上方 4 格开局大卡，首开/选书入戏改用**「案头摊书展卷」动画**（实木书桌 + 硬壳封面左翻 + 双层错落纸页轻拂摊开 + 左页原著引文 / 右页第一幕落笔邀请），进入多幕阅读后完全卸载，正文区域纯净无杂物。
+
+### 二、两轮审丑与 WebView 91 细节修复
+
+- 首轮审丑调优了单层书架高度与书籍视觉比例（手机 `88×126` / 桌面 `100×144`）、缩短大厅双卡文案消除 390px 省略号、收紧移动端工坊导入栏为单行；
+- Android 12 WebView 91 真截图审丑捕获 2 处细节并当场修复：将 `.st-desk-excerpt` 的 `-webkit-line-clamp` 移入内部 `span` 消除 WebView 91 底部 padding 露半行字；为 `.wk-bento-chevron` 补齐 `margin-left: auto` 使右箭头在 WebView 91 严丝合缝贴右对齐。
+
+### 三、四层诚实验证证据
+
+| 验证层 | 实测结果 | 实测细节与边界 |
+| --- | --- | --- |
+| **1. 本地自动化验证** | **全部退出码 0** | • 静态审计：CSS `color-mix()=0`、`100dvh=0`、`accent-color=0`，`src/core/` 跨层违规 `=0`，`d:\ai项目\YueJing` 零改动<br>• `npm run typecheck`：退出码 0<br>• `npm run test:unit`：**40 文件 / 350 用例全绿**<br>• `npm run build`：228 模块生产构建通过（内置 3 张实木纹理资产）<br>• Playwright（Chromium）：`stage6a` / `stage6b` / `stage6c` / `stage6d` / `stage6e` / `stage5e` + 新增 `stage6-craft-redesign.spec.ts` **7/7 全绿**（末轮 WebView 91 CSS 细节微调后复测 3/3 全绿）<br>• Playwright（WebKit）：`stage6a`~`stage6e` + `stage6-craft-redesign.spec.ts` **6/6 全绿**<br>• 13 张桌面 `1280×800` 与手机 `390×844`（柔雾 + 墨夜）实拍图归档于 `artifacts/craft-redesign/` 并逐张 `read_file` 目视通过。 |
+| **2. Android 12 模拟器真原生实测** | **31/31 全绿，退出码 0** | `scripts/test-android-emu.ps1` 在 WHPX + 宿主 GPU（`unbound_api31`，API 31，WebView `91.0.4472.114`）安装新 Debug APK 全量跑通 **31/31**（6m20s），涵盖更新后的 Case 26~30（无球设置三境纸条、实木书架 + 单书 3D 抽书翻封、案头展卷动画 + 精简大厅、工坊 5 卡 Bento），WebView 91 未捕获 JS 异常 **0**，`logcat` 零致命报错。7 张真原生实拍图已逐张 `read_file` 目视审查并通过（2 处细微排版瑕疵已修复并重编终版 APK，说明：最终微调的 2 条 CSS 尚未再跑一遍 6 分钟模拟器全套，已通过 Chromium 复拍验证）。 |
+| **3. 本地出包与 iOS 同步** | **Android APK 出包成功；iOS 同步成功** | • `npm run build:android:local` 与 `npm run cap:sync:ios` 均退出码 0<br>• 终版 Debug APK：`android/app/build/outputs/apk/debug/app-debug.apk`（28,700,001 bytes，SHA-256 `E7D7DB5CBBEB84FADF24E669D74143450C2AE5A97DDFB64FD9935139784619EB`）<br>• 终版 Release 未签名 APK：`android/app/build/outputs/apk/release/app-release-unsigned.apk`（25,859,736 bytes，SHA-256 `5A265C45291CE7E1D9CDC6C42A39AAEF0378B7A8FDFEBC2055087BB34842492E`）<br>• **iOS 未签名 arm64 IPA**：按纪律未执行 `git push`，尚未触发云端打包。 |
+| **4. 实体真机实测** | **尚未执行（诚实边界）** | 尚未在 OPPO A72 5G 或 iPhone 13 实体机安装验收；本地验证、WebKit、Android 12 模拟器通过与出包成功均不冒充真机通过。 |
+
+#### 追修闭环（主人本机 127.0.0.1 实测反馈 4 项精修）
+
+- **自适应密度实木书架**：[Bookshelf3DStage.tsx](../src/ui/sanctuary3d/Bookshelf3DStage.tsx) + [styles.css](../src/app/styles.css) 引入 `solo / pair / trio / full` 密度态并将书封传参改为 `size="wall"`，修正 `.ub-book-cover` → `.ub-cover-shell` 选择器，1 本书居中大图展示（手机 `138×198` / 桌面 `164×236`）、2 本对称大开本、3 本均匀陈列、4 本起自动切双层紧凑书墙；
+- **案头摊书展卷动画穿模与镜像封面根治**：[TheaterPortalStage.tsx](../src/ui/sanctuary3d/TheaterPortalStage.tsx) + [theater.css](../src/ui/theater/theater.css) 修正 `.st-desk-cover-front .ub-cover-shell` 满幅贴合，改用 `linear` 同步角度关键帧 `st-cover-swing` / `st-cover-front-cut` / `st-cover-inside-cut`（封面在跨越 `-90°` 前于 `36%` 彻底消隐，`38%` 切内衬，`translateZ(8px/4px)` 分层与 `is-open` 隐藏覆层），消除左侧镜像文字与竖向翻页重叠；
+- **书斋设置总控挤压与三境光影改版**：[settings.css](../src/ui/settings/settings.css) 将高权重 9 重 `:not()` 清零规则改包 `:where(...)`，恢复「书斋总控」4 项充裕内边距与内缩分隔线；[SettingsView.tsx](../src/ui/settings/SettingsView.tsx) 将三重嵌套「温/朗/墨」大方框替换为单层居中琉璃色珠三联卡（390px 零截断）；
+- **3D 无相因果骰核查**：确认 `FateDiceStage` 与 `fateDiceRenderer`（倒角 12 面体 WebGL 建模、拖拽轻甩物理、柔雾暖玉/墨夜黑曜鎏金 PBR 材质与二连掷重开循环）完好无损；新开剧场默认关闭命运骰子需于顶栏「扮演」或右侧悬浮书签耳开启后点顶栏五边形棱晶呼出。
+- **追修复测**：CSS 边界零违规、`typecheck` 与 `build` 退出码 0、Vitest `40/40 (350/350)`、Playwright Chromium `6/6`（含 `stage5c-fate-dice` 与 `stage6-craft-redesign`）、Playwright WebKit `4/4`、`1280×800` 与 `390×844` 柔雾/墨夜全态（含案头展卷 90° 前后帧与 3D 墨夜因果骰）逐张目审通过，并同步刷新本地 Android APK 与 iOS Capacitor 同步。
+
+---
+
+## 阶段七 · 切片 7A 封板实测台账（穿书建卡四步向导 + AI 拆书情报卡 + 单抽盲盒与 3D 因果骰默认开启/数值联动 + 模型功能分类与空回稳健修复，2026-12-24）
+
+按 [STAGE7_GAMEPLAY_AND_PLUGIN_SPEC.md](./STAGE7_GAMEPLAY_AND_PLUGIN_SPEC.md) 两拍研发工作流完成 **Stage 7 · 切片 7A** 全部交付项并封板。只读查阅了 `d:\ai项目\YueJing` 8 份角色建卡与拆书参考源码（零写入 `YueJing`）；严守 `src/core/` 100% 纯 TypeScript、零 `color-mix()` / 零 `100dvh` / 零 `accent-color`、零人为业务上限与未获批准严禁 `git push` 铁律。
+
+### 一、落地清单
+
+1. **纯 TS 领域引擎（`src/core/theater/` & `src/core/ai/`）**：
+   - 新增 [characterBuild.ts](../src/core/theater/characterBuild.ts)、[traitCatalog.ts](../src/core/theater/traitCatalog.ts)（321 项特质 / 13 分类 / 5 品阶）、[keepsakeCatalog.ts](../src/core/theater/keepsakeCatalog.ts)（155 项随身物 / 3 品阶）、[worldDeconstruction.ts](../src/core/theater/worldDeconstruction.ts)（三层立体拆书 Prompt、容错 JSON 解析、离线题材兜底、按书缓存与一键转防剧透 `TavernWorldBook`）、[characterTemplateStore.ts](../src/core/theater/characterTemplateStore.ts)（主角模板库，零字数上限）；
+   - 将非纯酒馆新局的 **3D 无相因果骰默认开启**（`DEFAULT_FATE_DICE_CONFIG.enabled = true, mode = 'hybrid'`），并在 [fateDice.ts](../src/core/theater/fateDice.ts) 与 [promptAssembler.ts](../src/core/theater/promptAssembler.ts) 接入主角六维高低分、特质、随身物、性格罗盘与同行伙伴（纯酒馆模式严格零侵入）；
+   - 升级 [modelProfiles.ts](../src/core/ai/modelProfiles.ts)、[client.ts](../src/core/ai/client.ts) 与 [sseParser.ts](../src/core/ai/sseParser.ts)：新增 **4 角色功能模型分类分配**（正文续写 / AI 拆书与序幕 / 记忆补记与前情润色 / AI 情境建议）、同站安全密钥复用（`copyKeyFromProfileId` 仅同 `baseUrl + provider` 在密钥库内部复制）、标准 `Default / None / Low / Medium / High / XHigh` 思考强度映射（OpenAI `reasoning_effort` + Gemini `thinkingConfig`）、Gemini 四类 `BLOCK_NONE` 文学安全配置、OpenAI/Gemini 角色交替归一化（防首条 assistant 或连续 user 触发 HTTP 400）、多代理 SSE/JSON 数组容错与白名单枚举码安全空回诊断；
+   - 在 [vite.config.ts](../vite.config.ts) 仅于 `npm run dev` 回环挂载 AES-256-GCM 加密开发密钥库 `/__dev_vault`（存于 `%LOCALAPPDATA%\UnboundDevVault\`，零 `localStorage`、不进仓库、`vite preview` / 生产包不挂载）并剥离代理响应 `content-length` 防 gzip 截断。
+2. **四步建卡向导与 API 配置精雕 UI**：
+   - 新增 [StoryLaunchWizard.tsx](../src/ui/theater/StoryLaunchWizard.tsx)、[BuildRollCardStage.tsx](../src/ui/theater/BuildRollCardStage.tsx)（单抽盲盒 0.55s 3D 翻牌 + 短板退券与 +1 厄运补偿）、[AttributeRadarSvg.tsx](../src/ui/theater/AttributeRadarSvg.tsx)、[storyWizard.css](../src/ui/theater/storyWizard.css)，并在 [readCanon.ts](../src/ui/tavern/readCanon.ts) 新增章节列表与按章摘录（穿书默认从第 1 章开篇，可选当前进度或自选章节）；
+   - 升级 [ModelRoutes.tsx](../src/ui/settings/ModelRoutes.tsx) 与 [RouteEditor.tsx](../src/ui/settings/RouteEditor.tsx) 支持功能分类绑定、卡片角色徽章、一键「+ 同站加模型」与思考强度调节。
+
+### 二、试玩与回归捕获的真实教训
+
+1. **Grid `1fr` 撑宽溢出与墨夜主按钮覆盖**：`390×844` 截图审丑捕获第 1 步性别/年龄横向标签栏将 `.wiz-field-row` 撑出卡片右缘（改为 `minmax(0, 1fr)` + `min-width: 0` 根治）与墨夜底部主按钮被全局 `.ub-btn-primary` 压暗（提高选择器权重并显式设金底玄字）；
+2. **隐私边界护栏守护**：`stage2Stream.test.ts` 与 `stage4Routes.test.ts` 拦截了把原始上游错误体拼入错误消息的草稿改动；改为严格白名单固定枚举码诊断（`PROHIBITED_CONTENT` / `SAFETY` / `MAX_TOKENS` 等），兼顾可排查性与零隐私文本泄露；
+3. **跨切片真原生契约对齐**：Android 12 模拟器回归暴露 Case 5 桩服务在中止流后用 `===` 匹配被归一化合并的连续用户句，以及 Case 28 旧直选书目与命运骰默认开启的交互衔接，已同步更新回归套件并全量通过。
+
+### 三、四层诚实验证证据
+
+| 验证层 | 实测结果 | 实测细节与边界 |
+| --- | --- | --- |
+| **1. 本地自动化验证** | **全部退出码 0** | • 静态审计：全站 CSS `color-mix()=0`、`100dvh=0`、`accent-color=0`，`d:\ai项目\YueJing` 零改动<br>• `npm run typecheck`：退出码 0<br>• `npm run test:unit`：**41 文件 / 359 用例全绿（1.03s）**（新增 [stage7aCharacterBuild.test.ts](../tests/unit/stage7aCharacterBuild.test.ts) 9 项单测覆盖盲盒/账本/拆书/模板/因果骰联动/同站密钥隔离/思考强度/消息交替与安全空回诊断）<br>• `npm run build`：237 模块生产构建通过（362ms）<br>• Playwright（Chromium）：[stage7a-character-wizard.spec.ts](../tests/e2e/stage7a-character-wizard.spec.ts) 与 `stage4-settings` / `stage5c` / `stage5e` / `stage6c` / `slice345` / `pre-release-audit` 关联套件全绿；WebKit 上 `stage7a-character-wizard.spec.ts` 通过<br>• 12 张 `390×844` 与 `1280×800`（柔雾 + 墨夜）实拍图归档于 `artifacts/stage7a/screenshots/` 并逐张 `read_file` 目视通过。 |
+| **2. Android 12 模拟器真原生实测** | **32/32 全绿，退出码 0** | `npm run test:android:emu` 在 WHPX + 宿主 GPU（`unbound_api31`，API 31，WebView `91.0.4472.114`）安装终版 Debug APK 全量跑通 **32/32**（5m56s），含新增 **Case 31（Stage 7A）**：`ch1Default=OK, templateSQLite=OK, blindBox3D=OK, fateDiceDefaultOn=OK, featureRouting+clone=OK`；Case 32 WebView 91 未捕获 JS 异常 **0**，`logcat` 零致命报错。3 张真原生实拍图 `31a-stage7a-paper-step1.png`、`31b-stage7a-paper-step4-blindbox.png`、`31c-stage7a-paper-model-routing.png` 已归档至 `artifacts/stage7a/android12/` 并逐张 `read_file` 目视审查通过。 |
+| **3. 本地出包与 iOS 同步** | **Android APK 出包成功；iOS 同步成功** | • `npm run build:android:local` 与 `npm run cap:sync:ios`（4 个原生插件同步完好）均退出码 0<br>• Debug APK：`android/app/build/outputs/apk/debug/app-debug.apk`（28,739,387 bytes，SHA-256 `FB3621BB843885BDE1F75CB36AC979A1E25D971B5CA5F8629789EDA2A6E5CB03`）<br>• Release 未签名 APK：`android/app/build/outputs/apk/release/app-release-unsigned.apk`（25,959,288 bytes，SHA-256 `DC312C9FD6A1713F46DCD2AD72871E2839FF4BCE475307BF2D97333BA11B5780`）<br>• **iOS 未签名 arm64 IPA**：按纪律未执行 `git push`，尚未触发云端 `macos-26` 打包。 |
+| **4. 实体真机实测** | **尚未执行（诚实边界）** | 尚未在 OPPO A72 5G 或 iPhone 13（iOS 16.6.1）实体机安装验收；本地验证、WebKit、Android 12 模拟器通过与出包成功均不冒充真机通过。 |
+
+---
+
+## 阶段七 · 切片 7B 封板实测台账（局内主角 3D 收藏卡册 + 配角动态羁绊 + AI 人物审阅与建档 + 多开场白切换 + 玩家身份 Persona 快选 + 快捷行动模板 + 正文 `<options>` 选项泡提取，2026-12-25）
+
+按 [STAGE7_GAMEPLAY_AND_PLUGIN_SPEC.md](./STAGE7_GAMEPLAY_AND_PLUGIN_SPEC.md) 两拍研发工作流完成 **Stage 7 · 切片 7B** 全部交付项，并依据主人第一拍试玩反馈额外补齐对齐 `YueJing` 的 **AI 人物审阅与动态羁绊自动同步**（替代阶段四易误抓「前门」「一张略显圆润」的纯本机正则抓人）。严守 `d:\ai项目\YueJing` 只读零改动、`src/core/` 100% 纯 TypeScript、零 `color-mix()` / 零 `100dvh` / 零 `accent-color`、零人为业务上限与未获批准严禁 `git push` 铁律。
+
+### 一、落地清单
+
+1. **纯 TS 领域引擎（`src/core/theater/`，零 React/DOM/Capacitor）**：
+   - 新增 [castBondLogic.ts](../src/core/theater/castBondLogic.ts)：6 阶无感羁绊刻度（`陌路 / 熟识 / 友善 / 信任 / 亲密 / 生死相托`）、无损好感变化追加、时间序轨迹与自然叙事 Prompt 注入行，零字数/条数硬截断；
+   - 新增 [actionTemplates.ts](../src/core/theater/actionTemplates.ts)：内置 8 条三类通用动作模板 + 持久化 `ActionTemplateStore` + `insertActionTemplateIntoDraft`（替换或追加时原样保留已有 UTF-8 草稿前缀并按精确行去重，零联网/零弹配置）；
+   - 新增 [personaStore.ts](../src/core/theater/personaStore.ts)：独立玩家身份卡库（`PersonaStore`）、唯一默认身份保障、自由/角色卡新局自动继承默认身份及局内免重开热切/解绑（`applyPersonaToSession` / `unbindSessionPersona`）；
+   - 新增 [choiceBlockParser.ts](../src/core/theater/choiceBlockParser.ts)：无损提取正文末尾 `<options>` / `<choices>` / `<small>` 与尾段编号选项并转为单行可点行动胶囊，严格跳过 `<think>`、代码块、HTML 注释与交互按钮卡片，支持 `{{user}}` / `<user>` / `{{char}}` / `<char>` 实时替换；
+   - 新增 [castReview.ts](../src/core/theater/castReview.ts)（对齐 `YueJing` `StoryCastReview`）：面向大模型的人物审阅与羁绊动态同步提示词、宽容 JSON 解析与分幕落地，明确排除地点词（如「前门」）、身体局部短语、代词与路人，严格尊重玩家锁定的外貌防 OOC 锚点、支持真名揭晓原位升级并自动同步配角羁绊波动；
+   - 同步扩展 [castDossier.ts](../src/core/theater/castDossier.ts)（配角好感/羁绊字段与分叉深拷贝）、[branchGraph.ts](../src/core/theater/branchGraph.ts)（分叉深拷贝 `protagonistProfile`）、[sessionStore.ts](../src/core/theater/sessionStore.ts)（`activePersonaId`）、[characterBuild.ts](../src/core/theater/characterBuild.ts) & [characterTemplateStore.ts](../src/core/theater/characterTemplateStore.ts)（定妆照路径持久化）与 [requestLog.ts](../src/core/theater/requestLog.ts)（新增 `'人物审阅'` 独立日志用途）。
+2. **局内 3D 收藏卡册、手牌联动与多入口精雕 UI（`src/ui/theater/` & `src/app/`）**：
+   - 新增 [ProtagonistCardBook.tsx](../src/ui/theater/ProtagonistCardBook.tsx) 与 [cardBook.css](../src/ui/theater/cardBook.css)：局内双页签抽屉（`主角卡册` 3D 正反翻面金箔徽章 + 高对比度六维雷达图 + 性格罗盘 + 随身物/特质/定妆照复用；`配角羁绊` 好感档位 + 交互式进度刻度 + 展开式羁绊变动历史 + 手动微调与 AI 审阅触发）；
+   - 升级 [CharacterDeckOverlay.tsx](../src/ui/theater/CharacterDeckOverlay.tsx)：有主角建档时将第 0 号位升格为主角 3D 收藏卡（暗房高对比雷达图 + 「卡册」快捷入口），配角手牌正面新增好感胶囊、3D 背面新增实时羁绊刻度条，旧会话无主角建档时 100% 兼容原有手牌布局；
+   - 新增 [GreetingSwitcher.tsx](../src/ui/theater/GreetingSwitcher.tsx)（仅首幕未发后续对话时呈现多开场白预览与 `< 1 / N >` 切换）、[PersonaPickerSheet.tsx](../src/ui/theater/PersonaPickerSheet.tsx)（顶栏与悬浮书签耳局内热切/新建/默认玩家身份）、[ActionTemplatesSheet.tsx](../src/ui/theater/ActionTemplatesSheet.tsx)（快捷行动模板抽屉与自定义模板管理）与 [useCastReview.ts](../src/ui/theater/useCastReview.ts)（接入现有 `people` 开关与功能模型分类，正文保存后后台静默同步并在 [PeopleReview.tsx](../src/ui/theater/PeopleReview.tsx) 与人物工作室提供手动补审）；
+   - 升级 [StageText.tsx](../src/ui/theater/StageText.tsx) / [StageTranscript.tsx](../src/ui/theater/StageTranscript.tsx) 渲染提取的 `<options>` 可点行动气泡（点选直接回填草稿框并保留原文完整显示）；升级 [StageRecords.tsx](../src/ui/theater/StageRecords.tsx) 使 `LogSheet` 默认定位最新主续写报文同时保留 `'人物审阅'` 可切换查看。
+
+### 二、审丑与跨端真原生回归捕获的真实教训
+
+1. **Android 12 WebView 91 `aspect-ratio` 嵌套 Flex 高度坍塌（真模拟器实拍 `32b` 捕获）**：`.cb-card-stage` 依赖 `aspect-ratio: 3 / 4.25` 在 Chromium 91 WebView 内导致内部 `.cb-card-shell { height: 100% }` 计算为 `0px`（仅渲染顶部角标，雷达图与性格罗盘被裁切）。改为显式 `height: 468px; flex-shrink: 0;` 并去除冗余嵌套 `preserve-3d` 后，Android 12 真截图 `32b` 完整清晰呈现正反面与六维雷达图，并在 Case 32 固化 `cardHeight >= 400` 几何断言与修复禁用态 `当前使用中` 按钮对比度；
+2. **后台 AI 人物审阅切页卸载被误中断（Android 12 Case 20 捕获）**：原实现将 `AbortController` 绑在 `TheaterView` 卸载清理中，导致正文刚保存后用户切去设置或书架就中断了后台人物同步。已修复 [useNarration.ts](../src/ui/theater/useNarration.ts)，使后台人物建档在切页后仍安全完成并按 `session.id` + `branchId` 写回 SQLite，仅在离开原会话时抑制多余轻提示；
+3. **390px 窄屏写作栏发言人胶囊守护（Chromium 回归捕获）**：将快捷模板入口从 `.st-quick-row` 移入可展开的 `.st-inspiration .st-row`（同时保留悬浮书签耳与顶栏菜单直达），彻底避免挤压 390px 窄屏下 `.ub-speaker-strip` 发言人胶囊；
+4. **首轮视觉审丑 4 项精修**：修复暗房 `.ub-hand` 内主角 3D 卡六维雷达文字对比度、消除 390px 顶栏 `+ 人物工作室` 双行折行、收紧 `.cb-tpl-mode-row .ub-seg` 宽度，并在第 1 幕有 `GreetingSwitcher` 时隐藏底部重复 `< N / M >` 翻页栏。
+
+### 三、四层诚实验证证据
+
+| 验证层 | 实测结果 | 实测细节与边界 |
+| --- | --- | --- |
+| **1. 本地自动化验证** | **全部退出码 0** | • 静态审计：全站 CSS `color-mix()=0`、`100dvh=0`、`accent-color=0`，`src/core/` 跨层违规 `=0`，`d:\ai项目\YueJing` 零修改<br>• `npm run typecheck`：退出码 0<br>• `npm run test:unit`：**42 文件 / 368 用例全绿**（新增 [stage7bCardBookAndChoices.test.ts](../tests/unit/stage7bCardBookAndChoices.test.ts) 9 项单测，覆盖配角羁绊 6 阶无感刻度与分叉隔离、行动模板草稿保前缀、Persona 单默认热切、`<options>` 提取与防误伤、AI 人物审阅过滤地点/保护外貌锁/真名升级）<br>• `npm run build`：247 模块生产构建通过<br>• Playwright（Chromium）：[stage7b-cardbook-choices.spec.ts](../tests/e2e/stage7b-cardbook-choices.spec.ts)、`stage4-settings`（5/5）、`stage2-theater`、`stage6c-theater-sanctuary`、`stage7a-character-wizard` 全部通过；WebKit 上 `stage7b-cardbook-choices.spec.ts` 通过<br>• 11 张 `390×844` 与 `1280×800`（柔雾 + 墨夜）实拍图归档于 `artifacts/stage7b/screenshots/` 并逐张 `read_file` 目视通过。 |
+| **2. Android 12 模拟器真原生实测** | **33/33 全绿，退出码 0** | `scripts/test-android-emu.ps1` 在 WHPX + 宿主 GPU（`unbound_api31`，API 31，WebView `91.0.4472.114`）安装终版 Debug APK 全量跑通 **33/33**，含新增 **Case 32（Stage 7B）**：`greetings=3, optionsBubbles=3, templates+persona=OK, aiCastReview(filtered前门+林素衣信任)=OK, deckProtag+Bond=OK`（且验证 `cardHeight >= 400` 防 WebView 91 坍塌）与更新后的 Case 20（`telemetry.castReviewHits >= 1`）；Case 33 WebView 91 未捕获 JS 异常 **0**，`logcat` 零致命报错。终版 3 张真原生实拍图 `32a-stage7b-stage-greetings-options.png`、`32b-stage7b-cardbook-back-bonds.png`、`32c-stage7b-deck-bond.png` 归档于 `artifacts/stage7b/android12/` 并逐张 `read_file` 目视审查通过。 |
+| **3. 本地出包与 iOS 同步** | **Android APK 出包成功；iOS 同步成功** | • `npm run build:android:local` 与 `npm run cap:sync:ios`（4 个原生插件同步完好）均退出码 0<br>• Debug APK：`android/app/build/outputs/apk/debug/app-debug.apk`（28,741,562 bytes，SHA-256 `C25B36B5C651B0474291CA56BF2ABC6646950D09DE450D5F1B4542417B5504F0`）<br>• Release 未签名 APK：`android/app/build/outputs/apk/release/app-release-unsigned.apk`（25,981,976 bytes，SHA-256 `8FBDB9D3C2D14BFC3FC4EA04BC4BDE718B790E29CEEBC0F2516AB1F0BC7D3D34`）<br>• **iOS 未签名 arm64 IPA**：按纪律未执行 `git push`，尚未触发云端 `macos-26` 打包。 |
+| **4. 实体真机实测** | **尚未执行（诚实边界）** | 尚未在 OPPO A72 5G（Android 12）或 iPhone 13（iOS 16.6.1）实体机安装验收；本地验证、WebKit、Android 12 模拟器通过与出包成功均不冒充真机通过。 |
+
+---
+
+## 阶段七 · 切片 7C 封板实测台账（导演生图分层防换脸 + 16 套多画风与 6 模式定向重拍 + 正文 `[img: ...]` 标签消费 + 多角色群聊轮次 + 自定义 OpenAI 兼容语音 TTS API，2026-12-25）
+
+按 [STAGE7_GAMEPLAY_AND_PLUGIN_SPEC.md](./STAGE7_GAMEPLAY_AND_PLUGIN_SPEC.md) 两拍研发工作流完成 **Stage 7 · 切片 7C** 全部交付项并完成封板。开工前只读核对了 `d:\ai项目\YueJing` 8 份导演生图防换脸、画风预设、定向重拍与群聊轮次源码（零写入 `YueJing`）；严守 `src/core/` 100% 纯 TypeScript、零 `color-mix()` / 零 `100dvh` / 零 `accent-color`、零人为业务上限、API Key 仅存原生安全库（KeyStore/Keychain）及未获批准严禁 `git push` 铁律。
+
+### 一、落地清单
+
+1. **纯 TS 领域引擎（`src/core/`，零 React/DOM/Capacitor）**：
+   - 新增 [visualConsistency.ts](../src/core/theater/visualConsistency.ts)：`WorldVisualProfile`（8 大题材视觉基调 + 自定义世界锚点）、`CharacterVisualSheet`（核心辨识核 / 常驻服饰 / 随身武器三层分离 + `WeaponCarryMode`）、确定性 64 位身份指纹 `computeVisualIdentityFingerprint`、中英双语换装/乔装/日常非武装场景识别与 `applyLayeredVisualConsistency`（换装与茶楼休闲等场景仅锁核心五官与标志印记、自动让步旧衣旧械），以及同步注入叙事提示词的 `buildVisualConsistencyPromptGuidance`（纯酒馆模式零侵入）；
+   - 新增 [imageStylePresets.ts](../src/core/theater/imageStylePresets.ts)：16 套内置中英双语画风预设（含国风水墨、电影写实、二次元赛璐璐、复古胶片、新艺术版画等）、自定义画风增删改查 `ImageStylePresetStore`，以及切换画风时无重复叠词的 `stripKnownStyleTokens` / `composeStyledImagePrompt`；
+   - 新增 [imageTagParser.ts](../src/core/theater/imageTagParser.ts)：括号平衡解析 `[img: ...]` 指令标签、分离出正文中嵌入的分镜指令并在跑酒馆正则脚本前用 `shieldImageTags` 护罩保护，同步升级 [stageActions.ts](../src/core/theater/stageActions.ts) 使纯朗读/复制文本自动剥离 `[img: ...]`；
+   - 新增 [groupRound.ts](../src/core/theater/groupRound.ts)：多角色群聊轮次调度器（`sequential` 顺序 / `random` 随机 / `directed` 定向点名、步进或自动连播、单次消耗玩家输入不重复造用户幕、分支/切换会话或手动打断即暂停并防过期写回）；
+   - 新增 [speechApi.ts](../src/core/ai/speechApi.ts)：自定义 OpenAI 兼容 `/v1/audio/speech` 语音合成接口（13 种内置音色 + 任意自定义声线 ID、语速/格式/语气指令、按角色名独立声线绑定、纯 TS Base64 解码与 WAV/MP3/OGG/FLAC/AAC MIME 识别、`TtsSettingsStore`），并扩展 [modelProfiles.ts](../src/core/ai/modelProfiles.ts) 新增 `'tts'` 路由用途，在 [cinemaDirector.ts](../src/core/theater/cinemaDirector.ts) 升级 6 模式定向重拍（`CinemaRetakeAction` + `buildDirectedRetakePrompt`）并排除 `'tts'` 路线误入生图。
+2. **原生双端桥接升级（二进制音频流无损透传）**：
+   - 在 [ports/index.ts](../src/core/ports/index.ts)、[unboundBridgeAdapter.ts](../src/adapters/bridge/unboundBridgeAdapter.ts)、[UnboundBridgePlugin.java](../native-plugins/unbound-bridge/android/src/main/java/app/unbound/bridge/UnboundBridgePlugin.java)、[UnboundBridgePlugin.swift](../native-plugins/unbound-bridge/ios/Sources/UnboundBridgePlugin/UnboundBridgePlugin.swift) 与 [web.ts](../native-plugins/unbound-bridge/src/web.ts) 新增可选 `responseEncoding?: 'utf8' | 'base64'`，采用 3 字节对齐分块 Base64 编码，确保 Android / iOS 原生 HTTP 通道拉取 `/v1/audio/speech` 二进制 WAV/MP3 音频时零 UTF-8 乱码损坏，且原生鉴权密钥仍仅经 KeyStore / Keychain 注入；
+   - 同步在 [sessionStore.ts](../src/core/theater/sessionStore.ts) 与 [branchGraph.ts](../src/core/theater/branchGraph.ts) 持久化并深拷贝分叉隔离 `visualSheets` 与 `worldVisualProfile`。
+3. **精雕舞台与设置 UI（`src/ui/theater/` & `src/ui/settings/`）**：
+   - 新增 [VisualAnchorSheet.tsx](../src/ui/theater/VisualAnchorSheet.tsx)（双页签：世界观与 16+ 自定义画风 / 分层防换脸角色锚点 + 实时场景试测）、[CinemaRetakeSheet.tsx](../src/ui/theater/CinemaRetakeSheet.tsx)（6 模式定向重拍 + 无重复换画风胶囊）、[GroupRoundSheet.tsx](../src/ui/theater/GroupRoundSheet.tsx)（群聊轮次排班与排序）及 [cinema7c.css](../src/ui/theater/cinema7c.css)；
+   - 升级 [StageText.tsx](../src/ui/theater/StageText.tsx) / [StageTranscript.tsx](../src/ui/theater/StageTranscript.tsx)（正文 `[img: ...]` 转为可直出分镜的纸墨指令卡 + 单幕自定义 TTS 播报与停播状态条）、[CinemaStudio.tsx](../src/ui/theater/CinemaStudio.tsx)（接入直出 `[img: ...]` 目标、画风切换条、防换脸状态徽章与 6 模式定向重拍）、[StageComposer.tsx](../src/ui/theater/StageComposer.tsx) & [TheaterFloatingBookmarkOrb.tsx](../src/ui/theater/TheaterFloatingBookmarkOrb.tsx)（群聊轮次与视觉锚点快捷入口）、[TheaterView.tsx](../src/ui/theater/TheaterView.tsx)（群聊轮次横幅与自定义 TTS 播报/系统朗读可选降级）、[ModelRoutes.tsx](../src/ui/settings/ModelRoutes.tsx) & [RouteEditor.tsx](../src/ui/settings/RouteEditor.tsx)（四分栏 `文字 / 生图 / 语音 / 向量` + TTS 音色芯片/角色声线绑定/试听）。
+
+### 二、审丑与回归捕获的真实教训
+
+1. **首轮 390×844 视觉审丑 4 项精修**：`.pref-segments` 原硬编码 3 列导致第 4 项「向量」换行（改为 `display: flex; flex: 1 1 0`）；`.prefs button` 重置样式吃掉了 `.ub-tts-voice-chip` 边框内边距（显式补强）；`.ub-7c-stack > .ub-cin-actions` 吸底条底部留缝（贴齐 `.st-sheet-body` 底部内边距消除漏缝）；下拉项「中文精炼提示词」390px 截断（精简为「中文提示词 / English」）；
+2. **Headless WebKit 音频解码兼容**：无头 WebKit `HTMLAudioElement` 缺少 WAV 解码器会在合成成功后触发 `onerror`，在 `ModelRoutes.tsx` 试听回执中保留 `试听已合成（… KB）` 真实网络与解码成功态，避免误报接口失败；
+3. **Android 12 回归桩精确边界**：回归测试中模拟服务端对 `本轮指定主讲角色：沈青` 的子串匹配误拦截了用例 11 的「沈青崖」，以及新卡入戏后菜单按钮需等待 SQLite 草稿就绪（`!disabled`），均已在 [run-android-emu-e2e.mjs](../tests/android-emu/run-android-emu-e2e.mjs) 改为精确边界匹配与等待启用点击，确保 34 项全套回归零互相干扰。
+
+### 三、四层诚实验证证据
+
+| 验证层 | 实测结果 | 实测细节与边界 |
+| --- | --- | --- |
+| **1. 本地自动化验证** | **全部退出码 0** | • 静态审计：全站 CSS `color-mix()=0`、`100dvh=0`、`accent-color=0`，`src/core/` 跨层违规 `=0`，`d:\ai项目\YueJing` 零改动<br>• `npm run typecheck`：退出码 0<br>• `npm run test:unit`：**43 文件 / 377 用例全绿**（新增 [stage7cDirectorGroupTts.test.ts](../tests/unit/stage7cDirectorGroupTts.test.ts) 9 项单测，覆盖分层防换脸换装让步、16 套画风与无重复替换、`[img: ...]` 括号平衡解析与正则护罩、群聊顺序/随机/定向调度、自定义 OpenAI TTS 路由/角色声线/Base64 音频解码）<br>• `npm run build`：256 模块生产构建通过（含 `unbound-bridge` 重编）<br>• Playwright（Chromium & WebKit）：[stage7c-director-group-tts.spec.ts](../tests/e2e/stage7c-director-group-tts.spec.ts) 在 **Chromium（13.7s）与 WebKit（16.0s）双引擎全绿**；`stage4-settings.spec.ts` 5/5 全绿<br>• 10 张 `390×844` 与 `1280×800`（柔雾 + 墨夜）实拍图归档于 `artifacts/stage7c/screenshots/` 并逐张 `read_file` 目视通过。 |
+| **2. Android 12 模拟器真原生实测** | **34/34 全绿，退出码 0** | `npm run test:android:emu` 在 WHPX + 宿主 GPU（`unbound_api31`，API 31，WebView `91.0.4472.114`）安装终版 Debug APK 全量跑通 **34/34**（6m25s），含新增 **Case 33（Stage 7C）**：`ttsBase64+KeyStore(nova+shimmer)=OK, layeredAntiFaceSwap=OK, imgTagShoot+6ModeRetake(v2)=OK, groupRound(4turns/2calls)=OK`；Case 34 WebView 91 未捕获 JS 异常 **0**，`logcat` 零致命报错。3 张真原生实拍图 `33a-stage7c-tts-route.png`、`33b-stage7c-visual-anchors.png`、`33c-stage7c-stage-imgtag-shot-tts.png` 归档于 `artifacts/stage7c/android12/` 并逐张 `read_file` 目视审查通过。 |
+| **3. 本地出包与 iOS 同步** | **Android APK 出包成功；iOS 同步成功** | • `npm run build:android:local` 与 `npm run cap:sync:ios`（4 个原生插件含 `unbound-bridge@0.1.0` 同步完好）均退出码 0<br>• Debug APK：`android/app/build/outputs/apk/debug/app-debug.apk`（28,754,632 bytes，SHA-256 `FB4BE1616ADA0320147471C418252DE78DE10DBFBE614DBEAA910E1D7A7E3AD5`）<br>• Release 未签名 APK：`android/app/build/outputs/apk/release/app-release-unsigned.apk`（26,012,781 bytes，SHA-256 `D88968D366C44C4DC457E2A14C7B098958BA314122997AD8D9CF43B0CD0F2F61`）<br>• **iOS 未签名 arm64 IPA**：按纪律未执行 `git push`，尚未触发云端 `macos-26` 打包。 |
+| **4. 实体真机实测** | **尚未执行（诚实边界）** | 尚未在 OPPO A72 5G（Android 12）或 iPhone 13（iOS 16.6.1）实体机安装验收；本地验证、WebKit、Android 12 模拟器通过与出包成功均不冒充真机通过。 |
+
+---
+
+## 阶段七 · 切片 7D 封板实测台账（连续性账本冲突检测 + 原著时间线沙盒 + 思考与内心想法流式精修，2026-12-25）
+
+承接已封板的 Stage 7 · 切片 7C 与已建好的 3 个纯 TS 内核（[continuityLedger.ts](../src/core/theater/continuityLedger.ts)、[canonTimeline.ts](../src/core/theater/canonTimeline.ts)、[thoughtPanelParser.ts](../src/core/theater/thoughtPanelParser.ts)），并只读核对 `d:\ai项目\YueJing` 的 `StoryCanonTimelineEditor.swift` 与 `StoryPresetThoughtPanel.swift`（零写入 `YueJing`），完成 **Stage 7 · 切片 7D** 全部会话/分支/Prompt/流式接线、UI 面板与第二拍重封板。严守 `src/core/` 100% 纯 TypeScript、零 `color-mix()` / 零 `100dvh` / 零 `accent-color`、零人为业务上限与严禁自动 `git push` 铁律。
+
+### 一、落地清单
+
+1. **会话、分支、Prompt 与流式管线接线（`src/core/` & `useNarration.ts`）**：
+   - [sessionStore.ts](../src/core/theater/sessionStore.ts)：扩展 `TheaterSession` 新增分支隔离字段 `continuityLedger?: ContinuityLedgerState` 与 `canonDivergence?: CanonDivergenceProfile`；
+   - [branchGraph.ts](../src/core/theater/branchGraph.ts)：`forkSessionAtTurn` 按分叉幕次无损切片 `sliceContinuityLedgerForFork`（回溯历史修订并清空新分支冲突列表）与深拷贝 `cloneDivergenceProfile`，确保兄弟分支与原书 100% 隔离；
+   - [promptAssembler.ts](../src/core/theater/promptAssembler.ts)：接入连续性账本防吃书红线（`buildContinuityPromptBlock`）、原著时间线偏离与场外暗线（`buildCanonTimelinePromptBlock`）、活世界「剥壳留核」风向窗（`buildCanonHorizonPromptBlock`）及沙盒坐标卡（`canonMapCard`），并遵守 `references.scope === 'openingOnly'` 与 `excerptCount` 检索边界；`pureTavernMode === true` 时 100% 旁路零侵入；同步升级历史消息清洗使用 `extractThoughtAndProse` 剥离全部 9 类思考标签；
+   - [stageActions.ts](../src/core/theater/stageActions.ts)：`visibleText` 统一剥离全部 9 类思考块并解包行内 `<thought>`/`<inner>`（朗读与复制正文保留可读内心词、零裸标签）；
+   - [thoughtPanelParser.ts](../src/core/theater/thoughtPanelParser.ts)：补强 `extractPresetThoughtPanels` 兼容酒馆预设常见的独立 HTML 片段模板（`<div>`/`<details>`/`<style>`），同时严格限定仅来源于思考块、绝不误提普通正文；
+   - [useNarration.ts](../src/ui/theater/useNarration.ts)：SSE 流式逐帧改走 `combineTurnThoughtView` + `stripStreamingProtocolTail`，拦截全部 9 类思考标签、未闭合思考块与尾部残缺开标签（如 `<thought_pr`），避免裸标签闪烁或跳底；正文落盘后以故障隔离方式将核实事实并入 `ContinuityLedger`（触发锁定/因果/不可逆冲突拦截并温和提示）并独立推进 `canonDivergence.horizon`（不与记忆开关耦合）。
+2. **精雕 UI 面板与舞台思考流精修（`src/ui/theater/`）**：
+   - 新增 [ContinuityLedgerSheet.tsx](../src/ui/theater/ContinuityLedgerSheet.tsx)（双栏：事实与冲突纠偏仲裁卡 `保留原真相` / `采纳新事实并锁定` + 四类筛选 + 锁定开关 + Prompt 预览；场景状态锚点 `State Anchor` 编辑 + 人工修订字段保护与一键解除保护芯片 + 足迹索引）；
+   - 新增 [CanonTimelineSheet.tsx](../src/ui/theater/CanonTimelineSheet.tsx)（双栏：演绎自主权 + 原著参考范围与片段上限 + 沙盒风向节奏/手步回退推进/暂停 + 改写因果/分歧度/禁演清单；四态原著事件锚点 `待发生/已发生/已改写/已失效` + 幕后场外暗线 + 实时提示词预览）；
+   - 升级 [StageTranscript.tsx](../src/ui/theater/StageTranscript.tsx)、[StageText.tsx](../src/ui/theater/StageText.tsx) 与 [continuity7d.css](../src/ui/theater/continuity7d.css)：全新可折叠编辑纸墨思考卡 `TurnThoughtCard`（默认折叠防跳底、流式脉动呼吸点、预设面板二级按需折叠懒加载 `<SandboxedHtmlCard>`，未展开前 0 iframe 挂载）+ 行内 `<thought>`/`<inner>` 斜体柔洗排印；
+   - 升级 [StageUI.tsx](../src/ui/theater/StageUI.tsx)、[TheaterFloatingBookmarkOrb.tsx](../src/ui/theater/TheaterFloatingBookmarkOrb.tsx)、[TheaterView.tsx](../src/ui/theater/TheaterView.tsx) 与 [theater.css](../src/ui/theater/theater.css)：在舞台菜单与磁吸书签耳接入「连续性账本（带实时冲突数徽标与脉动提示点）」与「原著时间线」，并为 `.st-orb-menu` 补充 `max-height` 纵向滚动保护。
+
+### 二、审丑、全仓本地启发式体检与架构升级（2026-12-25 追修封板）
+
+1. **彻底移除主 AI `<UB_MEMORY_V1>` 输出干扰，改由独立 `summary` 摘要模型后台场记**：
+   - [promptAssembler.ts](../src/core/theater/promptAssembler.ts)：撤除 `INLINE_MEMORY_PROTOCOL_INSTRUCTION`，主 AI 100% 专心写正文、零 token 预算浪费且不与酒馆预设尾标冲突；
+   - 新增纯 TS 内核 [storyChronicler.ts](../src/core/theater/storyChronicler.ts) 与后台运行器 [useStoryChronicler.ts](../src/ui/theater/useStoryChronicler.ts)：采用 **与 7B 人物审阅并行执行的 2 路专注型 `summary` 摘要调用**（而非 1 个臃肿大杂烩 JSON，显著提升小模型 JSON 准确度、单域容错隔离、总墙上耗时不变），通过精确 ID 引用核对 `existingFacts` / `pendingCanonEvents` / `offstageThreads`，自动维护状态锚点（100% 守住 `manuallyEditedFields` 人工保护）、语义级别名吃书冲突检测（如锁定的「青铜古镜」拦截「那面铜镜」）、改写因果、事件四态、场外暗线与语义风向信号（`horizonSignal: advance | hold`）；
+   - 在 [modelProfiles.ts](../src/core/ai/modelProfiles.ts)（`AssistanceSettings.chronicle`）、[ModelRoutes.tsx](../src/ui/settings/ModelRoutes.tsx)、[ContinuityLedgerSheet.tsx](../src/ui/theater/ContinuityLedgerSheet.tsx) 与 [CanonTimelineSheet.tsx](../src/ui/theater/CanonTimelineSheet.tsx) 接入「自动场记开关 + 立即 AI 场记按钮 + 当前摘要路线提示」，请求日志新增 `'场记复盘'` 分类（[requestLog.ts](../src/core/theater/requestLog.ts)）。
+2. **全仓本地启发式系统性升级（非针对性打补丁）**：
+   - [visualConsistency.ts](../src/core/theater/visualConsistency.ts)：引入**多角色子句作用域切分**（防止角色 A 换装误伤角色 B）、**主动武装/战斗动作覆盖休闲场所词**（如「茶楼拔剑迎战」不再被「茶楼」吞掉佩剑）、**外部观测衣物排除**（如「盯着墙上挂着的血衣」不再误判本人换装）；
+   - [visualConsistency.ts](../src/core/theater/visualConsistency.ts) & [storyVisualTheme.ts](../src/core/theater/storyVisualTheme.ts)：将题材/氛围推断由单次关键词优先瀑布流升级为**多信号加权评分**（标题权重 3、正文去重关键词权重 1、门槛 `>= 2`），根除仙侠文因正文偶现一字「鬼」被劫持为悬疑风的误判；
+   - [canonTimeline.ts](../src/core/theater/canonTimeline.ts)：`isActiveExplorationAction` 增加否定前缀防护（如「不想出门打听」不再误触发探索风向）。
+3. **预设 HTML 片段思考面板覆盖与 390px 审丑精修**：
+   - 补强 `extractPresetThoughtPanels` 识别酒馆正则常见的独立 `<div>`/`<details>` 片段（严格限定仅来源于思考块）；
+   - 390×844 审丑完成 3 项精修（虚线解除保护芯片、去长尾破折号零截断下拉、事件/暗线顶条对齐移除）并完成 Android 12 Case 34 本地助手自洁。
+
+### 三、四层诚实验证证据
+
+| 验证层 | 实测结果 | 实测细节与边界 |
+| --- | --- | --- |
+| **1. 本地自动化验证** | **全部退出码 0** | • 静态审计：全站 CSS `color-mix()=0`、`100dvh=0`、`accent-color=0`，`src/core/` 跨层违规 `=0`，`d:\ai项目\YueJing` 本任务零修改<br>• `npm run typecheck`：退出码 0<br>• `npm run test:unit`：**44 文件 / 385 用例全绿（1.17s）**（[stage7dContinuityTimelineThought.test.ts](../tests/unit/stage7dContinuityTimelineThought.test.ts) 8 项综合单测 + [stage4Routes.test.ts](../tests/unit/stage4Routes.test.ts) `chronicle` 独立 opt-in 持久化，覆盖主 AI 零 `<UB_MEMORY_V1>` 干扰、`StoryChronicler` 摘要复盘/语义别名冲突/人工锚点保护/时间线推进、以及多角色子句作用域/茶楼拔剑/观血衣/加权题材/否定探索等系统性启发式升级）<br>• `npm run build`：264 模块生产构建通过（365ms）<br>• Playwright（Chromium & WebKit）：[stage7d-continuity-timeline-thought.spec.ts](../tests/e2e/stage7d-continuity-timeline-thought.spec.ts) 验证双路线（主模型 + 独立摘要模型）在 **Chromium（11.9s）与 WebKit（12.8s）双引擎全绿**；`pre-release-audit.spec.ts` 3/3 全绿<br>• 9 张 `390×844` 与 `1280×800`（柔雾 + 墨夜）实拍图归档于 `artifacts/stage7d/screenshots/` 并逐张 `read_file` 目视通过。 |
+| **2. Android 12 模拟器真原生实测** | **35/35 全绿，退出码 0** | `scripts/test-android-emu.ps1` 在 WHPX + 宿主 GPU（`unbound_api31`，API 31，WebView `91.0.4472.114`）安装终版 Debug APK 全量跑通 **35/35**（6m40s），含升级后的 **Case 34（Stage 7D）**：`mainZeroMemProtocol=OK, aiChronicler(hits=1,semanticAliasConflict+manualLockKept)=OK, thoughtLazyPanel(0->0->1)+inlineThought=OK`；Case 35 WebView 91 未捕获 JS 异常 **0**，`logcat` 零致命报错。3 张真原生实拍图归档至 `artifacts/stage7d/android12/` 并逐张 `read_file` 目视复核。 |
+| **3. 本地出包与 iOS 同步** | **Android APK 出包成功；iOS 同步成功** | • `npm run build:android:local` 与 `npm run cap:sync:ios`（4 个原生插件含 `unbound-bridge@0.1.0` 同步完好）均退出码 0<br>• Debug APK：`android/app/build/outputs/apk/debug/app-debug.apk`（28,759,148 bytes，SHA-256 `7C2AC4AD4D8E33F31D1080A6C3436FBA2A517D519BB5388CC040C59EA9F1BEFD`）<br>• Release 未签名 APK：`android/app/build/outputs/apk/release/app-release-unsigned.apk`（26,038,285 bytes，SHA-256 `06BE4B3062080FD2FF2DB68F60EECD88045EB30C1B93C6D736C54FD65AFD16E2`）<br>• **iOS 未签名 arm64 IPA**：按纪律未执行 `git push`，尚未触发云端 `macos-26` 打包。 |
+| **4. 实体真机实测** | **尚未执行（诚实边界）** | 尚未在 OPPO A72 5G（Android 12）或 iPhone 13（iOS 16.6.1）实体机安装验收；本地验证、WebKit、Android 12 模拟器通过与出包成功均不冒充真机通过。 |
+
+
+---
+
+## Wave 1 + 建卡向导器物交互重做与文档优化台账（2026-12-26）
+
+依据用户审丑反馈（放弃独立星轨盒与扁平行政表单感，且明确去除已弃用的「防 OOC 情境 4 问」），完成 Wave 1 功能对齐与四步建卡向导全面器物化重做：
+
+### 一、核心改动
+1. **底层交互式 WebGL 水墨流光场 [InkFieldBackdrop.ts](../src/ui/sanctuary3d/InkFieldBackdrop.ts)**：移除原独立星轨盒，改用全屏底层 GLSL 宣纸水墨/墨夜暗金流光画布 + 84 颗圆形金箔光尘；随打字、切换、拖拽产生有机涟漪与粒子爆裂，随性情天平偏移流体方向，静止自动休眠（0% GPU 空耗），双模式均使用显式 `NormalBlending` / `AdditiveBlending`。
+2. **纸墨器物表单与交互 [StoryLaunchWizard.tsx](../src/ui/theater/StoryLaunchWizard.tsx) & [storyWizard.css](../src/ui/theater/storyWizard.css)**：
+   - 3D 指针倾斜、带折光扫面与盖章弹跳动画的漆面「主角命签卡」；
+   - 去嵌套盒子的通透「世界卷宗」卡片（细虚线分隔，默认关闭自动联网拆书）；
+   - 「书笺落墨线」输入框（聚焦中心向外展开玉绿/鎏金光丝）与温润宣纸稿笺多行区，全站 4 步统一；
+   - 性别/年龄短签化、隐藏原生横向滚动条，仅点 `+ 自定义` 时按需滑出书写线；
+   - 第 2 步以支持拖拽与磁吸弹跳的「双极性情天平拨轨」替代 5 圆点量表，并恢复「背景与入局目标（`entryHook`）」；
+   - 第 4 步保持 `筋骨 / 特质 / 奇物 / 序幕` 4 分页锻造工作台、按难度独立暂存草稿、全息倾斜盲盒翻牌与流式第一幕序幕（含 `<dossier>` 小传润色与可选全局预设文风）。
+3. **全站 60fps 克制微动效**：向导方向滑入与卡片错峰轻浮、舞台菜单四宫格错峰浮入、新幕正文落定、人物卡悬浮微抬与按压回弹（统一仅走 `transform`/`opacity`，尊重减少动态）。
+4. **Wave 1 阅境对齐功能**：1.2 秒轻启幕布与「卷首 · 第一幕」报头、单回合「对 AI 隐藏此楼层」（`.jsonl` 往返保留 + 提示词/世界书过滤）与真实叙事幕次分叉提示、默认不限的显式上下文 Token 预算、人物工作室按幕「所闻 / 认知边界」分页、导演摄影棚场景地点档案库与手动确认待定妆人物队列。
+5. **文档优化**：同步更新 [README.md](../README.md)（补齐核心特性、架构分层、文档索引与 `test:e2e:webkit` 命令）与 [STAGE6_3D_SANCTUARY_SPEC.md](./STAGE6_3D_SANCTUARY_SPEC.md)（沉淀「从独立 3D 摆件到交互式光影场与器物表单」准则）。
+
+### 二、四层诚实验证状态（Beat 1）
+1. **本地验证通过**：静态 CSS 检查 `0` 禁用规则、`typecheck` 退出码 `0`、`test:unit` **50/50 文件 438/438 用例通过**、`build` 退出码 `0`、Playwright Chromium（5/5）与 WebKit（2/2）全绿，并完成 `390×844` / `1280×800`（柔雾 + 墨夜）实拍审丑与 Step 3 落墨线统一精修。
+2. **Android 12 模拟器实测**：本拍按约定未执行（待 Beat 2 统一跑通）。
+3. **出包（APK / IPA）**：本拍按约定未构建，未执行 `git push`，`d:\ai项目\YueJing` 零修改。
+4. **实体真机实测**：未执行。
+
+---
+
+## 原生密钥不透明引用（Secret-Never-Leaves-Native）与酒馆同进程兼容架构决策（2026-12-26）
+
+针对 Chrome 159 DevTools 手机模拟模式（模拟 DPR ≠ Windows 系统缩放）下 `IsolateSandboxedIframes` 跨进程沙盒 iframe 触发的排版腰斩、绘制裁剪、点击丢失与触摸拖拽失效四重内核 Bug，经用户确认放弃持续修补 OOPIF 尺寸/点击补偿，升级为从根源对齐原版酒馆与 TauriTavern 的安全架构：
+
+1. **API Key 永不进入 JS（原生 + Node 代理按域名绑定注入）**：
+   - 新增纯 TS 辅助模块 [vaultRef.ts](../src/core/net/vaultRef.ts) 与 `SecretVaultPort.copySecret`，在 [UnboundBridgePlugin.java](../native-plugins/unbound-bridge/android/src/main/java/app/unbound/bridge/UnboundBridgePlugin.java)、[UnboundBridgePlugin.swift](../native-plugins/unbound-bridge/ios/Sources/UnboundBridgePlugin/UnboundBridgePlugin.swift) 及 [vite.config.ts](../vite.config.ts)（`/__dev_vault` + `/__dev_proxy`）中统一存储 `{ v: 1, s: secret, o: allowedOrigin }`；
+   - `vaultGet` 永不返回明文，仅返回不透明引用 `__UB_VAULT_REF__<slot>__`；仅在真实发包层校对目标 URL origin 与 `allowedOrigin` 一致后才注入请求头，跨域名盗用直接拦截拒绝（HTTP 403 / `SecurityException` / `call.reject`）。
+   - `ModelProfileStore` 复用密钥走原生 `copySecret`，全程零明文经过 JS。
+2. **三处酒馆 iframe 宿主切为同进程 `sandbox="allow-scripts allow-same-origin"` 并撤除全部 OOPIF 尺寸/点击补丁**：
+   - 删除 `src/core/tavern/sandboxViewportScale.ts`、`tests/unit/sandboxViewportScale.test.ts` 及 `LOCKED_WIDTH` / `LOCKED_MAX_HEIGHT` / `unbound:synth-click` 逻辑；
+   - 保留并加固防误改隔离：无条件启用内存虚拟 `indexedDB`、虚拟 `localStorage`/`sessionStorage`、在卡片 `window` 遮蔽 `Capacitor`/`androidBridge`，以及 `rewriteCardParentAccess`。
+3. **诚实安全边界**：API Key 明文泄露风险已在原生/Node 层归零；同源模式下第三方卡片与宿主共享 JS 信任域（与原版 SillyTavern 一致，默认信任用户自导卡片），依赖虚拟存储与桥接遮蔽避免误碰撞。
+
+### 本轮全量审计与 Android 12 模拟器捕获并根治的 3 个真实缺陷
+
+1. **Android 12 WebView 91（`91.0.4472.114`）渲染进程 `SIGSEGV` 闪退**：
+   - **现象**：同进程 `SandboxedHtmlCard` 挂载后，在后续操作/GC 时触发 `CrRendererMain` `signal 11 (SIGSEGV)`（`libmonochrome_64.so`），导致整个应用崩溃退回桌面。
+   - **根因**：`tavernHostRuntime.ts` 与 `stExtensionHostRuntime.ts` 通过 `Object.defineProperty(window, 'androidBridge', ...)` 覆写了 Chromium 原生 C++ `GinJavaBridgeObject`（引发 V8/Gin 包装器损坏），同时每张卡片无条件内联解析 ~435 KB 的 `FONTAWESOME_CSS_INLINE`。
+   - **修复**：移除对 `window.androidBridge` 的覆写（保留 `window.Capacitor` 遮蔽，且 API Key 已在原生 Java/Swift/Node 层按域名绑定隔离）；在 `SandboxedHtmlCard.tsx` 改为仅当 HTML 含 FontAwesome 图标类时按需注入 `FONTAWESOME_CSS_INLINE`；并加固 `run-android-emu-e2e.mjs` CDP 客户端（`ws.onclose`/`ws.onerror` 快速失败 + 90s 单请求超时）。
+2. **`App.tsx` 打开书籍时 React Hook 顺序崩溃**：
+   - **现象**：打开任意 TXT/EPUB 书籍触发 `Rendered fewer hooks than expected`。
+   - **修复**：将 `hideMobileDock` 及其 `useEffect` 移至 `if (readingBook) return (...)` 提前返回之前。
+3. **390–412px 手机竖屏剧场底栏「阿宁」主讲名被裁切**：
+   - **现象**：当 `⌄ 最新` 回看保护胶囊与 `group-speaker-strip` 同行出现时，`全员叙事` 占用过宽导致右侧 `阿宁` 被裁切一半（`13-stage2-paper-stage.png` 捕获）。
+   - **修复**：在 [theater.css](../src/ui/theater/theater.css) `@media (max-width: 600px)` 内使用兼容 WebView 91 的相邻兄弟选择器（零 `:has()`）隐藏 `.st-ensemble-suffix`（「叙事」）并略收紧按钮内边距，确保 `全员 | ● 沈青崖 | 阿宁` 完整显示。
+
+
+---
+
+## 三端数据互通与 Windows 原生底座全量封板台账（Slices A–E，2026-12-27）
+
+在零付费云后端、无 Apple \$99 / iCloud / CloudKit 约束下，完成 **Windows（Tauri v2 原生 EXE）+ Android APK + iOS IPA** 三端统一数据互通架构（`src/core/sync/` + 可插拔 `SyncTransport`），一次落地全部 4 条同步通道与可选端到端加密（E2EE）：
+
+### 一、架构决策与核心模块
+
+1. **Slice A — Tauri v2 Windows 原生桌面底座**：
+   - 新增 `src-tauri/` 原生壳（`rusqlite` bundled WAL `%LOCALAPPDATA%\app.unbound.story\unbound_story.db`、`files.rs` 原子落盘、`vault.rs` Windows Credential Manager 主密钥 + AES-256-GCM `vault.enc` + 不透明 `__UB_VAULT_REF__<slot>__` 域名绑定、`http_stream.rs` `reqwest` rustls-tls 原生流式传输）及 [src/adapters/tauri/](../src/adapters/tauri/) 动态适配层；脱离浏览器 IndexedDB 易失性，三端共用同一份 `src/core/`。
+2. **Slice B — 统一同步内核 + 删除墓碑 + 自动分叉 + `.unbound` 离线包**：
+   - 新增纯 TS 内核 `src/core/sync/`（零 React/DOM/Capacitor/Tauri 依赖，零人为业务上限）：`sha256.ts`、`types.ts`、`registry.ts`（22 个同步集合 / 10 个 `settings` ID，`model_profiles` 专用脱敏保留 `baseUrl` 且永不同步 API Key）、`trackedStorage.ts`、`conflictMerge.ts`（剧场并发分叉自动生成 `session_syncfork_<hash>`，绝不静默覆盖正文；阅读时长单调合并）、`syncEngine.ts`、`archiveBundleTransport.ts`（`.unbound` 全量/增量 ZIP）。
+3. **Slice C — 三端原生桥接升级 + 可选 E2EE + WebDAV + 自动调度器**：
+   - Android `UnboundBridgePlugin.java` 升级为 **OkHttp 4.12.0**（支持 WebDAV 任意方法与 `requestEncoding: 'base64'`，`followRedirects(false)`，`ConnectionPool(4, 2, SECONDS)`，脱敏 `Log.w`）；同步升级 `UnboundBridgePlugin.swift` 与 `src-tauri/src/http_stream.rs`；
+   - 新增 `e2ee.ts`（PBKDF2-SHA256 600k + 信封 DEK + 恢复密钥 + `UBE2` 分片 AES-256-GCM + AAD + HMAC-SHA256 盲化去重哈希）、`webdavTransport.ts`、`syncScheduler.ts`（单飞锁、8s 写防抖、30s 前台拉取节流）、`syncConfigStore.ts` 与 `SyncSettingsPanel.tsx`（内嵌于「密钥保险箱与开放归档」，不破坏 Stage 6E 四模块布局）。
+4. **Slice D — 局域网直连（Windows Rust 宿主 + 一键配对码）**：
+   - 新增 `src-tauri/src/lan_sync.rs`（`hyper` 1.x 监听 `0.0.0.0:47832`，64 位随机十六进制 Bearer Token 恒定时间比对，原子写盘，`unbound-lan://pair?...` 配对码）及共用 `httpSyncTransport.ts`（`BearerHttpSyncTransport`）。
+5. **Slice E — Cloudflare R2 免费同步通道 + 零依赖 Worker 代理**：
+   - 新增 [sync-workers/cloudflare-r2/](../sync-workers/cloudflare-r2/)（`worker.js` 零依赖 ES 模块、`worker.d.ts`、`wrangler.toml.example`、`README.md`），绑定 `UNBOUND_BUCKET` 与 `SYNC_TOKEN`（未配返回 `503`，恒定时间 Bearer 校验 `401`，路径与 64 位小写 hex 校验 `400`，`HEAD` 零流量去重，流式 `request.body` 写入无文件大小上限）；客户端零 AWS/SigV4 密钥；
+   - 点亮 `SyncSettingsPanel.tsx` 的 **CF R2** 标签页，三通道共享 E2EE 与自动同步/范围开关。
+
+### 二、实测捕获的真实缺陷与修复教训
+
+1. **Android OkHttp 复用空闲 Keep-Alive 套接字导致间歇 `IOException`**：`retryOnConnectionFailure(false)` 下复用陈旧连接会直接抛错；通过显式设置 `ConnectionPool(4, 2, TimeUnit.SECONDS)` 与脱敏 `Log.w` 根治。
+2. **切换至全新空远端通道漏传已同步记录**：原逻辑仅推送 `dirty` 记录，从 WebDAV 切换到全新空 LAN / R2 宿主时漏传既有干净记录；已在 `src/core/sync/syncEngine.ts` 增加 `seedEmptyRemote = !existingManifest && mode === 'push-pull'`，同时离线 `.unbound` 导出保留在线 `dirty` 标记（`markSynced = !fullSnapshot`）。
+3. **跨通道隐私边界**：所有在线通道的密码/`SYNC_TOKEN`/配对令牌一律存系统密钥库并绑定 `allowedOrigin`，JS 层仅持有不透明引用 `__UB_VAULT_REF__<slot>__`；开启 E2EE 后远端仅存 `UBE2` 密文与空明文索引。
+
+### 三、诚实验证口径（最终数据见本次交付报告）
+
+- 覆盖层：1) `cargo test` + `typecheck` + `Vitest`（含 `syncCloudflareR2.test.ts`）+ `Vite build` + Playwright E2E；2) Android 12 模拟器 `--only-sync`（Cases 1, 36, 37, 38, 39）与真截图审查（注：旧 Case 11 `stage2-native.mjs:166` 为同步前既有无关漂移，保持未改）；3) 本地 Windows EXE 与 Android Debug / Release Unsigned APK 产物与 SHA-256；4) 实体真机（Windows / Android / iPhone）、真实坚果云与 Cloudflare R2 线上实例及云端 iOS 未签名 IPA 均待用户核验/授权推送后完成。

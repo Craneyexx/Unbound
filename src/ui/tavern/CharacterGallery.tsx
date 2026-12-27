@@ -1,4 +1,8 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  DEFAULT_TAVERN_COMPAT_PREFERENCES,
+  resolveGlobalPresetId,
+} from '@core/theater/appPreferences.js';
 import { tactile } from '@ui/feedback/tactileFeedback.js';
 import { positions } from './Rehearsal.js';
 import { placements } from './RegexTrace.js';
@@ -409,11 +413,18 @@ function CardDetail({
   start: (i: number, p: string) => void;
   initialIndex: number;
 }) {
-  const { presets, busy, workspace, write, sessions, globalVars } = useWorkshop();
+  const { presets, busy, workspace, write, sessions, globalVars, tavernCompat } = useWorkshop();
   const [tab, select] = useState<'bio' | 'greeting' | 'inside'>('bio');
   const [editing, edit] = useState(false);
   const [index, setIndex] = useState(initialIndex);
-  const [preset, choose] = useState(presets[0]?.id);
+  const globalPresetId = resolveGlobalPresetId(
+    tavernCompat ?? DEFAULT_TAVERN_COMPAT_PREFERENCES,
+    presets,
+  );
+  const [preset, choose] = useState(globalPresetId);
+  useEffect(() => {
+    choose(globalPresetId);
+  }, [globalPresetId]);
   // The editor includes blank rows from the source. Only nonblank greetings
   // become Swipes, so keep the source index until the moment of opening.
   const all = useMemo(

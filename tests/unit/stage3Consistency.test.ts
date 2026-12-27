@@ -26,6 +26,7 @@ import {
 import { distillBookExcerptToWorldBook, distillTxtBook } from '@core/theater/canonDistiller.js';
 import { changeTurn, withEditedVariables } from '@core/theater/stageActions.js';
 import {
+  getWorldBookScopeMeta,
   TavernWorkspaceStore,
   usesWorldBook,
   type TheaterSession,
@@ -332,6 +333,39 @@ describe('阶段 3 · 剧场自动跟随蒸馏世界书', () => {
     expect(
       usesWorldBook({ ...pure, worldBookPolicy: 'all' }, parseWorldBookObject({ entries: [] })),
     ).toBe(true);
+  });
+
+  it('拆书世界书（unbound-world-deconstruction）仅在对应原著穿书局生效，不串入其他书、自由对话或纯酒馆', () => {
+    const deconWb = parseWorldBookObject({
+      id: 'wb_decon_book_a',
+      name: '《神秘复苏》· 拆书世界书',
+      entries: [],
+      source: 'unbound-world-deconstruction',
+      bookId: 'book_a',
+      bookTitle: '神秘复苏',
+    });
+    expect(getWorldBookScopeMeta(deconWb)).toEqual({
+      kind: 'canon-deconstruction',
+      boundBookId: 'book_a',
+      boundBookTitle: '神秘复苏',
+    });
+
+    const matchSession = { ...session(), pureTavernMode: false, canon: { ...canon, bookId: 'book_a', bookTitle: '神秘复苏' } };
+    const otherBookSession = { ...session(), pureTavernMode: false, canon: { ...canon, bookId: 'book_b', bookTitle: '擒仙记' } };
+    const freeSession = { ...session(), pureTavernMode: false, canon: null };
+    const pureSession = { ...matchSession, pureTavernMode: true };
+
+    expect(usesWorldBook(matchSession, deconWb)).toBe(true);
+    expect(usesWorldBook(otherBookSession, deconWb)).toBe(false);
+    expect(usesWorldBook(freeSession, deconWb)).toBe(false);
+    expect(usesWorldBook(pureSession, deconWb)).toBe(false);
+
+    // Ordinary global worldbooks still apply everywhere
+    const globalWb = parseWorldBookObject({ id: 'wb_global', name: '通用文风', entries: [] });
+    expect(getWorldBookScopeMeta(globalWb).kind).toBe('global');
+    expect(usesWorldBook(otherBookSession, globalWb)).toBe(true);
+    expect(usesWorldBook(freeSession, globalWb)).toBe(true);
+    expect(usesWorldBook(pureSession, globalWb)).toBe(true);
   });
 });
 

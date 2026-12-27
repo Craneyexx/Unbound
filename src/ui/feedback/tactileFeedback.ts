@@ -29,7 +29,8 @@ export type FoleyKind =
   | 'sheetClose'
   | 'confirm'
   | 'warning'
-  | 'impact';
+  | 'impact'
+  | 'jadeChime';
 
 const STORAGE_COLLECTION = 'settings';
 const STORAGE_RECORD_ID = 'feedback_v1';
@@ -222,6 +223,14 @@ class ProceduralFoleySynth {
           );
           break;
         }
+        case 'jadeChime': {
+          // Delicate carved jade / porcelain crystalline touch for Tri-Realm material orbs
+          this.playFilteredNoise(ctx, now, 0.012, 3200, 3.0, 0.018);
+          this.playTone(ctx, now, 1318.5, 1312, 0.14, 0.024, 'sine');
+          this.playTone(ctx, now + 0.008, 2637, 2624, 0.095, 0.012, 'sine');
+          this.playTone(ctx, now + 0.022, 1975.5, 1968, 0.12, 0.011, 'sine');
+          break;
+        }
       }
     } catch {
       // Never propagate audio errors to UI interactions
@@ -390,6 +399,11 @@ class TactileFeedbackEngine {
     const params = computeImpactAudioParams(velocity);
     this.triggerHaptic(params.hapticTier);
     this.playSound('impact', params.clampedVelocity);
+  }
+
+  jadeChime(): void {
+    this.triggerHaptic('selection');
+    this.playSound('jadeChime');
   }
 }
 

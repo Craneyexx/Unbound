@@ -83,6 +83,8 @@ export class UnboundBridgeStreamAdapter implements StreamHttpPort {
         method: request.method ?? 'GET',
         headers: request.headers ?? {},
         body: request.body,
+        requestEncoding: request.requestEncoding,
+        responseEncoding: request.responseEncoding,
         timeoutMs: request.timeoutMs,
       });
     } catch (err) {
@@ -125,12 +127,35 @@ export class UnboundBridgeVaultAdapter implements SecretVaultPort {
       hardwareBacked: info.hardwareBacked,
       warning: info.backend !== 'web-dev-isolated'
         ? undefined
-        : '当前为浏览器本地开发模式：密钥仅在页面内存，刷新即清空，真机安装后将自动切换为 iOS Keychain / Android KeyStore。',
+        : info.hardwareBacked
+          ? '当前为本机开发模式：密钥已采用 AES-256-GCM 加密保存于本机用户目录，刷新或重启均保留，真机安装后自动切换为 iOS Keychain / Android KeyStore。'
+          : '当前为浏览器内存预览模式：密钥仅在页面内存，真机安装后将自动切换为 iOS Keychain / Android KeyStore。',
     };
   }
 
-  async setSecret(key: string, value: string): Promise<void> {
-    await UnboundBridge.vaultSet({ key, value });
+  async setSecret(
+    key: string,
+    value: string,
+    options?: { allowedOrigin?: string | null },
+  ): Promise<void> {
+    await UnboundBridge.vaultSet({
+      key,
+      value,
+      allowedOrigin: options?.allowedOrigin ?? null,
+    });
+  }
+
+  async copySecret(
+    fromKey: string,
+    toKey: string,
+    options?: { allowedOrigin?: string | null },
+  ): Promise<boolean> {
+    const res = await UnboundBridge.vaultCopy({
+      fromKey,
+      toKey,
+      allowedOrigin: options?.allowedOrigin ?? null,
+    });
+    return Boolean(res.copied);
   }
 
   async getSecret(key: string): Promise<string | null> {

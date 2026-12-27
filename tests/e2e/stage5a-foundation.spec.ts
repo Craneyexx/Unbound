@@ -61,6 +61,7 @@ test.describe('Stage 5A — Visual Foundation, Primitives, Sliding Navigation & 
     await page.screenshot({ path: `${shotDir}/desktop-1280-paper-bookshelf.png` });
 
     await page.getByTestId('tab-tavern').click();
+    await page.getByTestId('workshop-view-list').click();
     await expect(page.locator('.wk-shelves[data-sliding-ready="true"]')).toBeVisible();
     await page.getByTestId('workshop-preset').click();
     await page.waitForTimeout(260);
@@ -68,6 +69,7 @@ test.describe('Stage 5A — Visual Foundation, Primitives, Sliding Navigation & 
 
     await page.getByTestId('tab-settings').click();
     await expect(page.locator('body')).not.toContainText('翻至此页，故事由你续写');
+    await page.getByTestId('settings-reading-craft').click();
     await expect(page.getByTestId('feedback-settings-section')).toBeVisible();
     await page.screenshot({ path: `${shotDir}/desktop-1280-paper-settings.png` });
 
@@ -84,6 +86,7 @@ test.describe('Stage 5A — Visual Foundation, Primitives, Sliding Navigation & 
     // Reload and verify feedback preferences persist
     await page.reload();
     await page.getByTestId('tab-settings').click();
+    await page.getByTestId('settings-reading-craft').click();
     await expect(page.getByTestId('switch-haptics')).toHaveAttribute('aria-checked', 'false');
     await expect(page.getByTestId('switch-sound')).toHaveAttribute('aria-checked', 'false');
     await expect(page.getByTestId('switch-reduced-motion')).toHaveAttribute('aria-checked', 'true');
@@ -133,9 +136,9 @@ test.describe('Stage 5A — Visual Foundation, Primitives, Sliding Navigation & 
     await page.waitForTimeout(200);
     await page.screenshot({ path: `${shotDir}/mobile-390-paper-settings-appearance.png` });
 
-    // Test swipe-down-to-dismiss on a native bottom sheet (Model Route editor)
+    // Test swipe-down-to-dismiss on a native bottom sheet (Model Route editor via Workshop Shortcut)
     await page.getByTestId('settings-back').click();
-    await page.getByTestId('settings-routes').click();
+    await page.getByTestId('settings-go-workshop-compass').click();
     await page.getByTestId('route-add').click();
     await expect(page.getByTestId('settings-sheet')).toBeVisible();
     const dragZone = page.locator('[data-testid="settings-sheet"] .ub-sheet-drag-zone');
@@ -152,7 +155,10 @@ test.describe('Stage 5A — Visual Foundation, Primitives, Sliding Navigation & 
     await expect(page.getByTestId('settings-sheet')).toHaveCount(0);
 
     // Switch to Ink-Night on Mobile and capture Bookshelf & Settings
-    await page.getByTestId('settings-back').click();
+    await page.getByTestId('tab-settings').click();
+    if (await page.getByTestId('settings-back').isVisible()) {
+      await page.getByTestId('settings-back').click();
+    }
     await page.getByTestId('settings-appearance').click();
     await page.getByTestId('btn-theme-ink').click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink-night');

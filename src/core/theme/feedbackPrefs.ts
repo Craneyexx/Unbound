@@ -1,20 +1,29 @@
 /**
  * Pure-TS preference model and acoustic velocity mapping for tactile haptics,
- * procedural foley micro-sounds, and reduced-motion accessibility.
+ * procedural foley micro-sounds, reduced-motion accessibility, and Stage 6A
+ * 3D Sanctuary performance mode (`sanctuary3dMode: 'full' | 'lite'`).
  * Zero React / DOM / Capacitor imports.
  */
+
+export type Sanctuary3DMode = 'full' | 'lite';
 
 export interface FeedbackPreferences {
   hapticsEnabled: boolean;
   soundEnabled: boolean;
   reducedMotion: boolean;
+  sanctuary3dMode: Sanctuary3DMode;
 }
 
 export const DEFAULT_FEEDBACK_PREFERENCES: FeedbackPreferences = {
   hapticsEnabled: true,
   soundEnabled: true,
   reducedMotion: false,
+  sanctuary3dMode: 'full',
 };
+
+export function normalizeSanctuary3DMode(raw: unknown): Sanctuary3DMode {
+  return raw === 'lite' ? 'lite' : 'full';
+}
 
 export function normalizeFeedbackPreferences(raw: unknown): FeedbackPreferences {
   if (!raw || typeof raw !== 'object') {
@@ -34,6 +43,7 @@ export function normalizeFeedbackPreferences(raw: unknown): FeedbackPreferences 
       typeof obj.reducedMotion === 'boolean'
         ? obj.reducedMotion
         : DEFAULT_FEEDBACK_PREFERENCES.reducedMotion,
+    sanctuary3dMode: normalizeSanctuary3DMode(obj.sanctuary3dMode),
   };
 }
 

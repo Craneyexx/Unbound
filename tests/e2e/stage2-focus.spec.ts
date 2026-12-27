@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { clickMainTab } from './navHelper.js';
 
 async function enterStage(page: Page) {
   await page.goto('/');
@@ -41,7 +42,7 @@ test('stage2 read-back, speaker and long draft survive both resized and panned k
   await page.setViewportSize({ width: 390, height: 844 });
   await enterStage(page);
   await by('tab-settings').click();
-  await page.getByTestId('settings-routes').click();
+  await page.getByTestId('settings-go-workshop-compass').click();
   await page.getByTestId('route-add').click();
   await by('input-endpoint-url').fill('https://offline-keyboard.invalid/v1');
   await by('input-model-name').fill('offline');
@@ -67,6 +68,10 @@ test('stage2 read-back, speaker and long draft survive both resized and panned k
     await by('btn-add-cast').click();
     await expect(by('cast-dossier-item').filter({ hasText: name })).toBeVisible();
   }
+  // Plan A: enable explicit group chat mode to surface speaker chips
+  await by('btn-sheet-back').click();
+  await by('drawer-tab-mode').click();
+  await by('toggle-group-chat-mode').click();
   await by('btn-close-sheet').click();
   const speaker = by('speaker-chip').last();
   await speaker.click();
@@ -139,7 +144,7 @@ test('stage2 read-back, speaker and long draft survive both resized and panned k
   });
   await by('btn-close-sheet').click();
   await expect(draft).toHaveValue(lines + text);
-  await by('tab-bookshelf').click();
+  await clickMainTab(page, 'tab-bookshelf');
   await expect(page.locator('body[data-stage-size], body[data-stage-overlay]')).toHaveCount(0);
   await expect(by('tab-theater')).toBeInViewport({ ratio: 1 });
 });

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { clickMainTab } from './navHelper.js';
 
 // Valid minimal 1x1 PNG (vermilion pixel)
 const SAMPLE_PNG_B64 =
@@ -63,7 +64,7 @@ test.describe('Unbound Slices 3/4/5: Cast Dossier, Inline Fate Dice, Zero-OOC Ci
 
     // 1. Add mock HTTPS route
     await page.getByTestId('tab-settings').click();
-    await page.getByTestId('settings-routes').click();
+    await page.getByTestId('settings-go-workshop-compass').click();
     await page.getByTestId('route-add').click();
     await page.getByTestId('input-endpoint-url').fill('https://mock-slice345.local/v1');
     await page.getByTestId('input-model-name').fill('slice345-model');
@@ -76,7 +77,10 @@ test.describe('Unbound Slices 3/4/5: Cast Dossier, Inline Fate Dice, Zero-OOC Ci
     await page.getByTestId('btn-open-theater-drawer').click();
 
     await page.getByTestId('drawer-tab-mode').click();
-    await page.getByTestId('toggle-fate-dice').click();
+    const fateToggle = page.getByTestId('toggle-fate-dice');
+    if (!(await fateToggle.isChecked())) {
+      await fateToggle.click();
+    }
     await page.getByTestId('btn-sheet-back').click();
     await page.getByTestId('drawer-tab-cast').click();
     await page.getByTestId('btn-new-cast').click();
@@ -120,8 +124,8 @@ test.describe('Unbound Slices 3/4/5: Cast Dossier, Inline Fate Dice, Zero-OOC Ci
     expect(imagePrompts[1]).toContain('藏青粗布长衫');
 
     // 5. Go to Settings -> import YueJing open package (`yuejing.production.v1`) & verify conversion
-    await page.getByTestId('tab-settings').click();
-    await page.getByTestId('settings-archive').click();
+    await clickMainTab(page, 'tab-settings');
+    await page.getByTestId('settings-vault-archive').click();
     const yjOpenPkg = JSON.stringify({
       format: 'yuejing.production.v1',
       world: {
@@ -138,7 +142,7 @@ test.describe('Unbound Slices 3/4/5: Cast Dossier, Inline Fate Dice, Zero-OOC Ci
     await expect(page.getByTestId('archive-import-result')).toContainText('yuejing.production.v1');
 
     // Verify converted preset appears in Tavern Hub
-    await page.getByTestId('tab-tavern').click();
+    await clickMainTab(page, 'tab-tavern');
     await page.getByTestId('workshop-preset').click();
     await expect(page.locator('body')).toContainText('阅境导入预设');
 

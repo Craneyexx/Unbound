@@ -76,7 +76,7 @@ test.describe('Unbound Slice 2: Spoiler-Safe Dual-Hop Recall, Branch Memory Repa
 
     // 1. Configure a mock HTTPS model route
     await page.getByTestId('tab-settings').click();
-    await page.getByTestId('settings-routes').click();
+    await page.getByTestId('settings-go-workshop-compass').click();
     await page.getByTestId('route-add').click();
     await page.getByTestId('input-endpoint-url').fill('https://mock-slice2.local/v1');
     await page.getByTestId('input-model-name').fill('slice2-mock-model');
@@ -120,9 +120,10 @@ test.describe('Unbound Slice 2: Spoiler-Safe Dual-Hop Recall, Branch Memory Repa
 
     expect(capturedBodies.length).toBe(1);
     const turn1Prompt = capturedBodies[0].messages.map((m) => m.content).join('\n');
-    expect(turn1Prompt).toContain('原著防剧透双跳召回');
+    expect(turn1Prompt).toContain('【原著已读参考');
     expect(turn1Prompt).toContain('玄铁印');
-    expect(turn1Prompt).not.toContain('红衣阁主');
+    const readOnlySection = turn1Prompt.split('【防穿帮保密红线')[0];
+    expect(readOnlySection).not.toContain('红衣阁主');
 
     // 4. Reload page to prove prose & pending memory state persist cleanly
     await page.reload();

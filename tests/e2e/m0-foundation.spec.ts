@@ -25,7 +25,7 @@ test.describe('Unbound M0 Foundation', () => {
       .poll(() => page.locator('#unbound-user-custom-css').textContent())
       .toBe(customCss);
 
-    await page.getByTestId('settings-advanced').click();
+    await page.getByTestId('settings-diagnostics').click();
     await page.getByTestId('btn-run-storage-probe').click();
     await expect(page.getByTestId('storage-probe-result')).toContainText('全部通过');
 
@@ -38,14 +38,14 @@ test.describe('Unbound M0 Foundation', () => {
 
     // Diagnostics still use a real incremental SSE stream, isolated from saved stories.
     await page.getByTestId('tab-settings').click();
-    await page.getByTestId('settings-advanced').click();
+    await page.getByTestId('settings-diagnostics').click();
     await page.getByTestId('btn-trigger-offline-sse').click();
     await expect(page.getByTestId('diagnostic-status')).toContainText('流式演示完成');
     await expect(page.getByTestId('diagnostic-prose')).toContainText('「未完」的流式通道已经打通');
     await expect(page.getByTestId('diagnostic-prose')).toContainText('不受既定结局束缚');
 
     // Exercise follow/read-back through the same composer and transport used for real stories.
-    await page.getByTestId('settings-routes').click();
+    await page.getByTestId('settings-go-workshop-compass').click();
     await page.getByTestId('route-add').click();
     await page.getByTestId('input-endpoint-url').fill('https://local-test.invalid/v1');
     await page.getByTestId('input-model-name').fill('test-sse');

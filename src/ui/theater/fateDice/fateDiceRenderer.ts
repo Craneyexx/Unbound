@@ -23,6 +23,7 @@ import {
   LinearFilter,
   Mesh,
   MeshBasicMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
   PlaneGeometry,
@@ -474,25 +475,33 @@ export function createFateDiceRenderer(
   // Create 13 material groups: 0..11 for each individual face, 12 for chamfered bevel edges
   const atlas = createFaceAtlasTextures(palette);
 
-  const baseFaceMat = new MeshStandardMaterial({
+  const baseFaceMat = new MeshPhysicalMaterial({
     map: atlas.albedo,
     bumpMap: atlas.bump,
     bumpScale: 0.022,
     roughness: palette.faceRoughness,
     metalness: palette.faceMetalness,
-    envMapIntensity: isDark ? 1.05 : 0.72,
+    clearcoat: palette.clearcoat,
+    clearcoatRoughness: palette.clearcoatRoughness,
+    sheen: palette.sheen,
+    sheenColor: new Color(palette.sheenHex),
+    envMapIntensity: isDark ? 1.28 : 1.05,
   });
 
-  const winningFaceMat = new MeshStandardMaterial({
+  const winningFaceMat = new MeshPhysicalMaterial({
     map: atlas.albedo,
     bumpMap: atlas.bump,
     bumpScale: 0.024,
     emissive: new Color(palette.bevelHex),
     emissiveMap: atlas.emissiveMask,
     emissiveIntensity: 0,
-    roughness: palette.faceRoughness * 0.94,
+    roughness: palette.faceRoughness * 0.92,
     metalness: palette.faceMetalness,
-    envMapIntensity: isDark ? 1.15 : 0.8,
+    clearcoat: Math.min(1, palette.clearcoat + 0.08),
+    clearcoatRoughness: palette.clearcoatRoughness,
+    sheen: palette.sheen,
+    sheenColor: new Color(palette.sheenHex),
+    envMapIntensity: isDark ? 1.38 : 1.12,
   });
 
   const bevelMat = new MeshStandardMaterial({

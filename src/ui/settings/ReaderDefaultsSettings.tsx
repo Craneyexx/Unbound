@@ -159,103 +159,102 @@ export function ReaderDefaultsSettings({ runtime, onAppPreferencesChanged }: Set
           </div>
         </div>
 
-        <div className="pref-rule">
-          <label className="pref-slider">
-            正文字号
-            <input
-              type="range"
-              className="ub-app-range"
-              min={14}
-              max={32}
-              step={1}
+        <details className="pref-fold" data-testid="reader-fine-typography-fold">
+          <summary>精细版式与 TXT / EPUB 习惯</summary>
+          <div className="pref-fold-body">
+            <label className="pref-slider">
+              正文字号
+              <input
+                type="range"
+                className="ub-app-range"
+                min={14}
+                max={32}
+                step={1}
+                disabled={!loaded}
+                data-testid="reader-default-fontsize"
+                value={prefs.fontSizePx}
+                onChange={(e) => void commit({ ...prefs, fontSizePx: Number(e.target.value) })}
+              />
+              <span>{prefs.fontSizePx} px</span>
+            </label>
+            <label className="pref-slider">
+              行距比例
+              <input
+                type="range"
+                className="ub-app-range"
+                min={1.35}
+                max={2.4}
+                step={0.05}
+                disabled={!loaded}
+                value={prefs.lineHeight}
+                onChange={(e) => void commit({ ...prefs, lineHeight: Number(e.target.value) })}
+              />
+              <span>{prefs.lineHeight.toFixed(2)}</span>
+            </label>
+            <label className="pref-slider">
+              段落间距
+              <input
+                type="range"
+                className="ub-app-range"
+                min={0.3}
+                max={1.8}
+                step={0.05}
+                disabled={!loaded}
+                value={prefs.paragraphGapEm}
+                onChange={(e) => void commit({ ...prefs, paragraphGapEm: Number(e.target.value) })}
+              />
+              <span>{prefs.paragraphGapEm.toFixed(2)} em</span>
+            </label>
+            <label className="pref-slider">
+              左右页边
+              <input
+                type="range"
+                className="ub-app-range"
+                min={12}
+                max={56}
+                step={2}
+                disabled={!loaded}
+                value={prefs.horizontalPaddingPx}
+                onChange={(e) =>
+                  void commit({ ...prefs, horizontalPaddingPx: Number(e.target.value) })
+                }
+              />
+              <span>{prefs.horizontalPaddingPx} px</span>
+            </label>
+            <FolioSwitch
+              checked={prefs.txtFirstLineIndentEm > 0}
               disabled={!loaded}
-              data-testid="reader-default-fontsize"
-              value={prefs.fontSizePx}
-              onChange={(e) => void commit({ ...prefs, fontSizePx: Number(e.target.value) })}
+              testId="switch-reader-txt-indent"
+              label="TXT 首行缩进两字符"
+              description="符合中文纸书阅读习惯；关闭后顶格排印。"
+              onChange={(on) => void commit({ ...prefs, txtFirstLineIndentEm: on ? 2 : 0 })}
             />
-            <span>{prefs.fontSizePx} px</span>
-          </label>
-          <label className="pref-slider">
-            行距比例
-            <input
-              type="range"
-              className="ub-app-range"
-              min={1.35}
-              max={2.4}
-              step={0.05}
-              disabled={!loaded}
-              value={prefs.lineHeight}
-              onChange={(e) => void commit({ ...prefs, lineHeight: Number(e.target.value) })}
-            />
-            <span>{prefs.lineHeight.toFixed(2)}</span>
-          </label>
-          <label className="pref-slider">
-            段落间距
-            <input
-              type="range"
-              className="ub-app-range"
-              min={0.3}
-              max={1.8}
-              step={0.05}
-              disabled={!loaded}
-              value={prefs.paragraphGapEm}
-              onChange={(e) => void commit({ ...prefs, paragraphGapEm: Number(e.target.value) })}
-            />
-            <span>{prefs.paragraphGapEm.toFixed(2)} em</span>
-          </label>
-          <label className="pref-slider">
-            左右页边
-            <input
-              type="range"
-              className="ub-app-range"
-              min={12}
-              max={56}
-              step={2}
-              disabled={!loaded}
-              value={prefs.horizontalPaddingPx}
-              onChange={(e) =>
-                void commit({ ...prefs, horizontalPaddingPx: Number(e.target.value) })
-              }
-            />
-            <span>{prefs.horizontalPaddingPx} px</span>
-          </label>
-        </div>
-      </section>
-
-      <section className="pref-card pref-stack">
-        <h3>TXT 与 EPUB 默认习惯</h3>
-        <FolioSwitch
-          checked={prefs.txtFirstLineIndentEm > 0}
-          disabled={!loaded}
-          testId="switch-reader-txt-indent"
-          label="TXT 首行缩进两字符"
-          description="符合中文竖版与纸书阅读习惯；关闭后顶格排印。"
-          onChange={(on) => void commit({ ...prefs, txtFirstLineIndentEm: on ? 2 : 0 })}
-        />
-        <div className="pref-rule pref-stack">
-          <span className="pref-sub-heading">EPUB 样式策略</span>
-          <SlidingSegmented<'author' | 'reader'>
-            label="EPUB 样式策略"
-            value={prefs.epubLayoutSource}
-            options={[
-              { value: 'author', label: '尊重原书作者 CSS' },
-              { value: 'reader', label: '应用自定义排版' },
-            ]}
-            onChange={(epubLayoutSource) => void commit({ ...prefs, epubLayoutSource })}
-          />
-        </div>
-        <div className="pref-rule pref-stack">
-          <span className="pref-sub-heading">EPUB 翻阅方式</span>
-          <SlidingSegmented<'scrolled' | 'paginated'>
-            label="EPUB 翻阅方式"
-            value={prefs.epubFlowMode ?? 'scrolled'}
-            options={[
-              { value: 'scrolled', label: '长卷顺滑滚动' },
-              { value: 'paginated', label: '仿真左右翻页' },
-            ]}
-            onChange={(epubFlowMode) => void commit({ ...prefs, epubFlowMode })}
-          />
-        </div>
+            <div className="pref-stack">
+              <span className="pref-sub-heading">EPUB 样式策略</span>
+              <SlidingSegmented<'author' | 'reader'>
+                label="EPUB 样式策略"
+                value={prefs.epubLayoutSource}
+                options={[
+                  { value: 'author', label: '尊重原书作者 CSS' },
+                  { value: 'reader', label: '应用自定义排版' },
+                ]}
+                onChange={(epubLayoutSource) => void commit({ ...prefs, epubLayoutSource })}
+              />
+            </div>
+            <div className="pref-stack">
+              <span className="pref-sub-heading">EPUB 翻阅方式</span>
+              <SlidingSegmented<'scrolled' | 'paginated'>
+                label="EPUB 翻阅方式"
+                value={prefs.epubFlowMode ?? 'scrolled'}
+                options={[
+                  { value: 'scrolled', label: '长卷顺滑滚动' },
+                  { value: 'paginated', label: '仿真左右翻页' },
+                ]}
+                onChange={(epubFlowMode) => void commit({ ...prefs, epubFlowMode })}
+              />
+            </div>
+          </div>
+        </details>
       </section>
     </div>
   );

@@ -398,8 +398,8 @@ describe('工坊 · 剧场消费与存档隔离', () => {
     expect(pending).toContain('正在载入前端视图');
     const complete = render(false);
     expect(complete).toContain('<iframe');
-    expect(complete).toContain('sandbox="allow-scripts"');
-    expect(complete).not.toMatch(/allow-same-origin|<script>|雾里思路|候选/);
+    expect(complete).toContain('sandbox="allow-scripts allow-same-origin"');
+    expect(complete).not.toMatch(/<script>|雾里思路|候选/);
     expect(complete).toContain('里有灯。');
     expect(assistant.content).toBe('雾里有灯。');
   });

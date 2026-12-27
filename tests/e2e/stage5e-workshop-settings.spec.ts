@@ -41,6 +41,7 @@ test.describe('Stage 5E — Tavern Workshop Six Modules & 9-Section Flagship Set
 
     // Go to Tavern Workshop & seed all 6 shelves
     await page.getByTestId('tab-tavern').click();
+    await page.getByTestId('workshop-view-list').click();
     await expect(page.locator('.wk-shelves[data-sliding-ready="true"]')).toBeVisible();
 
     // Seed 2 text-only cards (fine-press ex-libris bookplates) + 1 real PNG portrait card
@@ -133,78 +134,75 @@ test.describe('Stage 5E — Tavern Workshop Six Modules & 9-Section Flagship Set
     await page.screenshot({ path: `${shotDir}/desktop-1280-paper-workshop-preset-desk.png` });
     await page.getByTestId('close-workshop-sheet').click();
 
-    // 2. Settings — Verify all 9 sections & real-time status digest on Desktop 1280x800
+    // 2. Settings — Verify 4 YueJing-aligned primary modules, Reading Hourglass & Workshop Shortcut Card
     await page.getByTestId('tab-settings').click();
-    await expect(page.getByTestId('settings-live-digest')).toBeVisible();
+    await expect(page.getByTestId('settings-reading-hourglass')).toBeVisible();
+    await expect(page.getByTestId('settings-workshop-shortcut')).toBeVisible();
     await expect(page.locator('body')).not.toContainText('翻至此页，故事由你续写');
     await expect(page.locator('body')).not.toContainText('文字占位');
 
-    const nineSections = [
+    const fourSections = [
       'appearance',
-      'reader',
-      'feedback',
-      'routes',
-      'text-params',
-      'cinema',
-      'tavern',
-      'archive',
-      'advanced',
+      'reading-craft',
+      'vault-archive',
+      'diagnostics',
     ];
-    for (const id of nineSections) {
+    for (const id of fourSections) {
       await expect(page.getByTestId(`settings-${id}`)).toBeVisible();
     }
     await assertNoOverflow('desktop-paper-settings-appearance');
     await page.screenshot({ path: `${shotDir}/desktop-1280-paper-settings-appearance.png` });
 
-    // Exercise Text Parameters & persist into default preset
-    await page.getByTestId('settings-text-params').click();
+    // Exercise Reading Defaults & Feedback Audition Desk inside Reading & Craft module
+    await page.getByTestId('settings-reading-craft').click();
+    await expect(page.getByTestId('reader-defaults-section')).toBeVisible();
+    await expect(page.getByTestId('feedback-studio-section')).toBeVisible();
+    await page.getByTestId('default-reader-theme-sage').click();
+    await expect(page.getByTestId('reader-defaults-preview')).toContainText('松绿');
+    await page.getByTestId('audition-page').click();
+    await page.getByTestId('audition-card').click();
+    await page.screenshot({ path: `${shotDir}/desktop-1280-paper-settings-reader.png` });
+
+    // Jump via Settings Workshop Shortcut into Text Parameters (Tuning), Cinema Director (Compass), & Tavern Compat (Extensions)
+    await page.getByTestId('settings-go-workshop-tuning').click();
     await expect(page.getByTestId('text-params-section')).toBeVisible();
     await page.getByTestId('text-param-temperature').fill('0.75');
     await page.getByTestId('btn-save-text-params').click();
     await expect(page.getByTestId('text-params-notice')).toContainText('已保存');
     await page.screenshot({ path: `${shotDir}/desktop-1280-paper-settings-text-params.png` });
 
-    // Exercise Cinema Director defaults
-    await page.getByTestId('settings-cinema').click();
+    await page.getByTestId('tab-settings').click();
+    await page.getByTestId('settings-go-workshop-cinema').click();
     await expect(page.getByTestId('cinema-settings-section')).toBeVisible();
     await page.getByTestId('cinema-size-1792x1024').click();
     await page.getByTestId('cinema-framing-wide').click();
     await page.waitForTimeout(280);
     await page.screenshot({ path: `${shotDir}/desktop-1280-paper-settings-cinema.png` });
 
-    // Exercise Reader Defaults (independent paper theme preview)
-    await page.getByTestId('settings-reader').click();
-    await expect(page.getByTestId('reader-defaults-section')).toBeVisible();
-    await page.getByTestId('default-reader-theme-sage').click();
-    await expect(page.getByTestId('reader-defaults-preview')).toContainText('松绿');
-    await page.screenshot({ path: `${shotDir}/desktop-1280-paper-settings-reader.png` });
-
-    // Exercise Feedback & Foley Audition Desk
-    await page.getByTestId('settings-feedback').click();
-    await expect(page.getByTestId('feedback-studio-section')).toBeVisible();
-    await page.getByTestId('audition-page').click();
-    await page.getByTestId('audition-card').click();
-
-    // Exercise Tavern Compatibility defaults
-    await page.getByTestId('settings-tavern').click();
+    await page.getByTestId('tab-settings').click();
+    await page.getByTestId('settings-go-workshop-extensions').click();
     await expect(page.getByTestId('tavern-compat-section')).toBeVisible();
-    await page.getByTestId('switch-default-fate-dice').click();
     await expect(page.getByTestId('switch-default-fate-dice')).toHaveAttribute('aria-checked', 'true');
+    await page.getByTestId('switch-default-fate-dice').click();
+    await expect(page.getByTestId('switch-default-fate-dice')).toHaveAttribute('aria-checked', 'false');
     await page.screenshot({ path: `${shotDir}/desktop-1280-paper-settings-tavern.png` });
 
     // Verify persistence across reload
     await page.reload();
     await page.getByTestId('tab-settings').click();
-    await page.getByTestId('settings-text-params').click();
-    await expect(page.getByTestId('text-param-temperature')).toHaveValue('0.75');
-    await page.getByTestId('settings-cinema').click();
-    await expect(page.getByTestId('cinema-size-1792x1024')).toHaveAttribute('aria-pressed', 'true');
-    await page.getByTestId('settings-reader').click();
+    await page.getByTestId('settings-reading-craft').click();
     await expect(page.getByTestId('default-reader-theme-sage')).toHaveAttribute('aria-checked', 'true');
-    await page.getByTestId('settings-tavern').click();
-    await expect(page.getByTestId('switch-default-fate-dice')).toHaveAttribute('aria-checked', 'true');
+    await page.getByTestId('settings-go-workshop-tuning').click();
+    await expect(page.getByTestId('text-param-temperature')).toHaveValue('0.75');
+    await page.getByTestId('tab-settings').click();
+    await page.getByTestId('settings-go-workshop-cinema').click();
+    await expect(page.getByTestId('cinema-size-1792x1024')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('tab-settings').click();
+    await page.getByTestId('settings-go-workshop-extensions').click();
+    await expect(page.getByTestId('switch-default-fate-dice')).toHaveAttribute('aria-checked', 'false');
 
     // Switch to Ink-Night on Desktop 1280x800 and capture Workshop + Settings
+    await page.getByTestId('tab-settings').click();
     await page.getByTestId('rail-inkdrop-ink-night').click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink-night');
     await page.getByTestId('settings-appearance').click();
@@ -212,6 +210,7 @@ test.describe('Stage 5E — Tavern Workshop Six Modules & 9-Section Flagship Set
     await page.screenshot({ path: `${shotDir}/desktop-1280-ink-settings-appearance.png` });
 
     await page.getByTestId('tab-tavern').click();
+    await page.getByTestId('workshop-view-list').click();
     await page.getByTestId('workshop-card').click();
     await page.waitForTimeout(220);
     await page.screenshot({ path: `${shotDir}/desktop-1280-ink-workshop-cards.png` });
@@ -219,33 +218,33 @@ test.describe('Stage 5E — Tavern Workshop Six Modules & 9-Section Flagship Set
     // 3. Mobile 390x844 — Paper & Ink-Night captures of Workshop & Settings Index + Sub-pages
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByTestId('tab-settings').click();
-    await expect(page.getByTestId('settings-live-digest')).toBeVisible();
+    if (await page.getByTestId('settings-back').isVisible()) {
+      await page.getByTestId('settings-back').click();
+    }
+    await expect(page.getByTestId('settings-reading-hourglass')).toBeVisible();
     await page.waitForTimeout(200);
     await assertNoOverflow('mobile-ink-settings-index');
     await page.screenshot({ path: `${shotDir}/mobile-390-ink-settings-index.png` });
 
-    await page.getByTestId('settings-appearance').click();
-    await page.getByTestId('btn-theme-paper').click();
+    await page.getByTestId('settings-quick-realm-paper').click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'paper');
-    await page.getByTestId('settings-back').click();
     await page.waitForTimeout(200);
     await assertNoOverflow('mobile-paper-settings-index');
     await page.screenshot({ path: `${shotDir}/mobile-390-paper-settings-index.png` });
 
-    await page.getByTestId('settings-cinema').click();
+    await page.getByTestId('settings-go-workshop-cinema').click();
     await page.waitForTimeout(180);
     await assertNoOverflow('mobile-paper-settings-cinema');
     await page.screenshot({ path: `${shotDir}/mobile-390-paper-settings-cinema.png` });
 
-    await page.getByTestId('tab-tavern').click();
+    await page.getByTestId('workshop-view-list').click();
     await page.getByTestId('workshop-card').click();
     await page.waitForTimeout(220);
     await assertNoOverflow('mobile-paper-workshop-cards');
     await page.screenshot({ path: `${shotDir}/mobile-390-paper-workshop-cards.png` });
 
     await page.getByTestId('tab-settings').click();
-    await page.getByTestId('settings-appearance').click();
-    await page.getByTestId('btn-theme-ink').click();
+    await page.getByTestId('settings-quick-realm-ink-night').click();
     await page.getByTestId('tab-tavern').click();
     await page.waitForTimeout(220);
     await assertNoOverflow('mobile-ink-workshop-cards');

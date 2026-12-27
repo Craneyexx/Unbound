@@ -554,8 +554,15 @@ export function evaluateTurnMemory(options: {
   rawResponse: string;
   turnId: string;
   turnSequence: number;
+  /**
+   * Built-in Unbound preset expects `<UB_MEMORY_V1>` tails and flags ambiguous missing tails
+   * as `pending`. Third-party SillyTavern presets never emit `<UB_MEMORY_V1>`, so passing
+   * `expectProtocolTail: false` archives verified local facts cleanly as `done` without
+   * creating perpetual red `待补记` badges.
+   */
+  expectProtocolTail?: boolean;
 }): { visibleProse: string; record: TurnMemoryRecord } {
-  const { rawResponse, turnId, turnSequence } = options;
+  const { rawResponse, turnId, turnSequence, expectProtocolTail = true } = options;
   const split = splitCompletedResponseProtocol(rawResponse);
   const visibleProse = split.visibleProse;
   const recallClips = validateRecallClipsPayload(
@@ -607,6 +614,20 @@ export function evaluateTurnMemory(options: {
 
   // No inline protocol emitted -> try conservative local extraction
   const local = extractLocalDeterministicFacts(visibleProse, turnId, turnSequence);
+  if (!expectProtocolTail) {
+    return {
+      visibleProse,
+      record: {
+        turnId,
+        turnSequence,
+        status: 'done',
+        facts: local.facts.map((f) => ({ ...f, source: 'local-recovery' })),
+        recallClips,
+        updatedAt: now,
+      },
+    };
+  }
+
   if (local.facts.length > 0 && !local.hasAmbiguousContext) {
     return {
       visibleProse,
@@ -706,6 +727,46 @@ export function recoverPendingTurnsLocally(
 }
 
 /**
+ * Quietly archives legacy `pending` turns (e.g., turns recorded under third-party presets
+ * before `expectProtocolTail: false` existed) using their verified `partialFacts` or local
+ * deterministic facts, marking them `done` so stale red badges can be cleared safely.
+ */
+export function markPendingTurnsLocallySettled(
+  ledger: SessionMemoryLedger | undefined,
+  messages: ChatTurnMessage[],
+): { ledger: SessionMemoryLedger; settledCount: number } {
+  const base = ledger ?? createEmptyMemoryLedger();
+  const msgById = new Map(messages.map((m) => [m.id, m]));
+  let nextLedger = base;
+  let settledCount = 0;
+
+  for (const rec of Object.values(base.turns)) {
+    if (rec.status !== 'pending') continue;
+    const msg = msgById.get(rec.turnId);
+    const localFacts = msg
+      ? extractLocalDeterministicFacts(msg.content, rec.turnId, rec.turnSequence).facts
+      : [];
+    const settledFacts =
+      rec.facts.length > 0
+        ? rec.facts
+        : rec.partialFacts && rec.partialFacts.length > 0
+          ? rec.partialFacts
+          : localFacts;
+    nextLedger = upsertTurnMemoryRecord(nextLedger, {
+      ...rec,
+      status: 'done',
+      facts: settledFacts.map((f) => ({ ...f, source: f.source ?? 'local-recovery' })),
+      partialFacts: undefined,
+      failureReason: undefined,
+      updatedAt: Date.now(),
+    });
+    settledCount += 1;
+  }
+
+  return { ledger: nextLedger, settledCount };
+}
+
+/**
  * Projects current branch state strictly by original `turnSequence` ascending (NOT repair time!).
  * Pending turns with `partialFacts` can project newer facts for the next prompt without closing `pending`.
  */
@@ -791,11 +852,12 @@ export function formatMemoryLedgerPromptBlock(
   ledger: SessionMemoryLedger | undefined,
   history: ChatTurnMessage[],
   recentWindowCount = 8,
+  options?: { skipCurrentFacts?: boolean },
 ): string {
   const projected = projectBranchMemoryState(ledger);
   const sections: string[] = [];
 
-  if (projected.currentFacts.length > 0) {
+  if (!options?.skipCurrentFacts && projected.currentFacts.length > 0) {
     const lines = projected.currentFacts.map(
       ({ fact }) =>
         `- [${fact.kind}] ${fact.subject}：${fact.value}（第${fact.turnSequence}幕，证据：「${fact.evidence}」）`,
