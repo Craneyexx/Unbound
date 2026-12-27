@@ -156,6 +156,9 @@ test('Wave 1: 4-step FateForge wizard, opening ritual, hide-turn, cast hearing &
   await expect(by('theater-turn').first()).toHaveAttribute('data-hidden-from-ai', 'true');
 
   // Cast Studio -> 所闻 (hearing) tab add & save
+  await by('theater-stage').evaluate((el) => {
+    el.scrollTop = 0;
+  });
   await by('btn-open-theater-drawer').click();
   await by('drawer-tab-cast').click();
   await expect(by('cast-dossier-section')).toBeVisible();

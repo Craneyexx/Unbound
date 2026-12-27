@@ -120,8 +120,8 @@ export function StageComposer({
       const root = box.getBoundingClientRect(),
         chip = active.getBoundingClientRect();
       if (chip.left < root.left || chip.width > root.width)
-        box.scrollLeft += Math.floor(chip.left - root.left);
-      else if (chip.right > root.right) box.scrollLeft += Math.ceil(chip.right - root.right);
+        box.scrollLeft += Math.floor(chip.left - root.left - 2);
+      else if (chip.right > root.right) box.scrollLeft += Math.ceil(chip.right - root.right + 4);
     };
     reveal();
     const observer = new ResizeObserver(reveal);

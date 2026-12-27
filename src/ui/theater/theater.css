@@ -562,7 +562,11 @@
     padding-inline: 4px;
   }
   .st-return + .ub-speaker-strip .st-cycle {
-    width: 28px;
+    width: 26px;
+    padding-inline: 2px;
+  }
+  .st-quick-row {
+    gap: 2px;
   }
 }
 @media (max-width: 389px) {
